@@ -1,6 +1,7 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  isHiddenUiOption,
 } from "@t3tools/client-runtime/model-traits";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -983,8 +984,38 @@ function ThreadSettingsOptionsItem(props: {
         className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
-        {session.displayedDescriptors.map((descriptor) => {
-          if (descriptor.type === "select") {
+        {session.displayedDescriptors
+          .filter((descriptor) => !isHiddenUiOption(descriptor))
+          .map((descriptor) => {
+            if (descriptor.type === "select") {
+              return (
+                <Animated.View
+                  key={descriptor.id}
+                  entering={
+                    props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
+                  }
+                  exiting={
+                    props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined
+                  }
+                  layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+                >
+                  <DisclosureRow
+                    label={descriptor.label}
+                    value={
+                      session.promptTraits.ultrathinkPromptControlled &&
+                      descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                        ? "Ultrathink"
+                        : getProviderOptionCurrentLabel(
+                            descriptor,
+                            session.displayedModelSelection,
+                            session.reportedModelSelection,
+                          )
+                    }
+                    onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
+                  />
+                </Animated.View>
+              );
+            }
             return (
               <Animated.View
                 key={descriptor.id}
@@ -994,38 +1025,14 @@ function ThreadSettingsOptionsItem(props: {
                 exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
                 layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
               >
-                <DisclosureRow
+                <SwitchRow
                   label={descriptor.label}
-                  value={
-                    session.promptTraits.ultrathinkPromptControlled &&
-                    descriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                      ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
-                  }
-                  onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
+                  value={descriptor.currentValue ?? false}
+                  onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
                 />
               </Animated.View>
             );
-          }
-          return (
-            <Animated.View
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
-        })}
+          })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
             isLast

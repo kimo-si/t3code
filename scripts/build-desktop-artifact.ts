@@ -2894,6 +2894,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "T3 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+        NSDocumentsFolderUsageDescription:
+          "T3 Code reads and writes project files you open in your Documents folder.",
+        NSDesktopFolderUsageDescription:
+          "T3 Code reads and writes project files you open on your Desktop.",
+        NSDownloadsFolderUsageDescription:
+          "T3 Code reads and writes project files you open in your Downloads folder.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [

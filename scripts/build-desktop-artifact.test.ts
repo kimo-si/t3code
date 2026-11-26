@@ -611,6 +611,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             "NSCalendarsFullAccessUsageDescription",
             "NSCalendarsWriteOnlyAccessUsageDescription",
             "NSAppleEventsUsageDescription",
+            "NSDocumentsFolderUsageDescription",
+            "NSDesktopFolderUsageDescription",
+            "NSDownloadsFolderUsageDescription",
           ]) {
             assert.isString(mac.extendInfo[key], `${version}, signed=${signed}: ${key}`);
             assert.isNotEmpty(mac.extendInfo[key]);

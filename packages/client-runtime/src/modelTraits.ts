@@ -107,6 +107,12 @@ export function getTraitSelectChange(
   };
 }
 
+const HIDDEN_UI_OPTION_IDS: ReadonlySet<string> = new Set(["cyberAccessProgram"]);
+
+export function isHiddenUiOption(descriptor: Pick<ProviderOptionDescriptor, "id">): boolean {
+  return HIDDEN_UI_OPTION_IDS.has(descriptor.id);
+}
+
 export function buildTraitsTriggerDisplay(
   input: {
     descriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -128,6 +134,9 @@ export function buildTraitsTriggerDisplay(
   let ultracodeLabelIndex = -1;
   const labels: Array<string> = [];
   for (const descriptor of input.descriptors) {
+    if (isHiddenUiOption(descriptor)) {
+      continue;
+    }
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
       speedLabel = descriptor.currentValue === true ? "Fast" : null;
       fastModeFallbackLabel =

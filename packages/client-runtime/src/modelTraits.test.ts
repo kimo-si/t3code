@@ -25,7 +25,16 @@ describe("buildTraitsTriggerDisplay", () => {
 
     expect(
       buildTraitsTriggerDisplay({
-        descriptors: [descriptor],
+        descriptors: [
+          descriptor,
+          {
+            id: "cyberAccessProgram",
+            label: "Cyber Access",
+            type: "select",
+            currentValue: "standard",
+            options: [{ id: "standard", label: "Standard", isDefault: true }],
+          },
+        ],
         primarySelectDescriptorId: descriptor.id,
         ultrathinkPromptControlled: false,
       }).label,

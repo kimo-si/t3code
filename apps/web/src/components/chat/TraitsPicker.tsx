@@ -1,5 +1,6 @@
 import {
   buildTraitsTriggerDisplay,
+  isHiddenUiOption,
   getDescriptorStringValue,
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
@@ -400,15 +401,22 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
     hasAnyControls,
     modelIsUnavailable,
   } = traits;
+  const visibleDescriptors = descriptors.filter((descriptor) => !isHiddenUiOption(descriptor));
+  const visibleSelectDescriptors = selectDescriptors.filter(
+    (descriptor) => !isHiddenUiOption(descriptor),
+  );
+  const visibleBooleanDescriptors = booleanDescriptors.filter(
+    (descriptor) => !isHiddenUiOption(descriptor),
+  );
 
-  if (!hasAnyControls) {
+  if (!hasAnyControls || visibleDescriptors.length === 0) {
     return null;
   }
 
   if (modelIsUnavailable) {
     return (
       <>
-        {descriptors.map((descriptor, index) => {
+        {visibleDescriptors.map((descriptor, index) => {
           const value = traits.currentLabel(descriptor);
           if (!value) return null;
           return (
@@ -429,7 +437,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
 
   return (
     <>
-      {selectDescriptors.map((descriptor, index) => (
+      {visibleSelectDescriptors.map((descriptor, index) => (
         <div key={descriptor.id}>
           {index > 0 ? <MenuDivider /> : null}
           <MenuGroup>
@@ -470,9 +478,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           </MenuGroup>
         </div>
       ))}
-      {booleanDescriptors.map((descriptor, index) => (
+      {visibleBooleanDescriptors.map((descriptor, index) => (
         <div key={descriptor.id}>
-          {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
+          {index > 0 || visibleSelectDescriptors.length > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
               {descriptor.label}
@@ -515,7 +523,10 @@ export const TraitsPicker = memo(function TraitsPicker({
   const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-  if (!traits.hasAnyControls) {
+  if (
+    !traits.hasAnyControls ||
+    !traits.descriptors.some((descriptor) => !isHiddenUiOption(descriptor))
+  ) {
     return null;
   }
   const { label: triggerLabel } = buildTraitsTriggerDisplay(

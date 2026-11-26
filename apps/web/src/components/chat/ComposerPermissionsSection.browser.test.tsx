@@ -109,6 +109,7 @@ function PickerWithPermissions() {
         <PopoverPopup {...composerMenuProps}>
           <ComposerPickerFooter
             traits={null}
+            thinkingSliderStyle="starship"
             runtimeMode={mode}
             runtimeModeOptions={options}
             onRuntimeModeChange={setMode}

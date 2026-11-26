@@ -123,11 +123,9 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
       ],
     ],
   ]);
-  // The last level is the selected one; "plain" has no effort to pick.
-  const levels: Record<string, ReadonlyArray<string>> = {
-    original: ["Low", "High"],
-    second: ["Medium"],
-    plain: [],
+  const effort: Record<string, string> = {
+    original: "High",
+    second: "Medium",
   };
 
   function Picker() {
@@ -142,18 +140,18 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
         modelOptionsByInstance={options}
         triggerAriaLabel="Choose model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
-        effortColumn={(levels[model] ?? []).map((level, index, all) => (
-          <button
-            key={level}
-            type="button"
-            role="radio"
-            aria-checked={index === all.length - 1}
-            data-effort-row
-            data-effort-level
-          >
-            {level}
-          </button>
-        ))}
+        footer={
+          <div>
+            {effort[model] && (
+              <input
+                type="range"
+                aria-label="Thinking"
+                aria-valuetext={effort[model]}
+                data-effort-level
+              />
+            )}
+          </div>
+        }
       />
     );
   }
@@ -161,18 +159,23 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
   await using screen = await render(<Picker />);
   await screen.getByRole("button", { name: "Choose model" }).click();
   const search = page.getByPlaceholder("Search models...");
+  const slider = page.getByRole("slider", { name: "Thinking" });
+  await expect
+    .element(page.getByRole("toolbar", { name: "Providers" }))
+    .toHaveAttribute("aria-orientation", "horizontal");
   await expect.element(search).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
-  await expect.element(page.getByRole("radio", { name: "High" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowLeft}");
-  await expect.element(search).toHaveFocus();
+  await expect.element(slider).toHaveFocus();
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
 
   await page.getByRole("option", { name: /Second model/ }).click();
-  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await expect.element(slider).toHaveFocus();
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
 
   await page.getByRole("option", { name: /Plain model/ }).click();
+  await expect.element(slider).not.toBeInTheDocument();
   await page.getByRole("option", { name: /Second model/ }).click();
-  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await expect.element(slider).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
 });

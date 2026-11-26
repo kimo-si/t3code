@@ -3965,42 +3965,28 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each(["before", "during"] as const)(
-    "surfaces a user MCP server that fails to start %s the turn, with a sign-in when it needs one",
+    "surfaces MCP startup failures %s the turn and suppresses repeated warnings",
     (timing) =>
       Effect.gen(function* () {
         const nativeThreadId = "mcp-startup-failed-thread";
         const nativeTurnId = "mcp-startup-failed-turn";
         const startupError =
           "MCP client for `example_mcp` failed to start: MCP startup failed: handshaking with MCP server failed";
+        const otherError = "MCP server example_mcp timed out during startup";
+        const startupStatus = (
+          status: "failed" | "ready" | "starting",
+          error: string | null = null,
+        ): CodexReplay.CodexAppServerReplayEntry => ({
+          type: "emit_inbound",
+          label: `example_mcp ${status}`,
+          frame: {
+            method: "mcpServer/startupStatus/updated",
+            params: { threadId: nativeThreadId, name: "example_mcp", status, error },
+          },
+        });
         const startup: Array<CodexReplay.CodexAppServerReplayEntry> = [
-          {
-            type: "emit_inbound",
-            label: "mcp-starting",
-            frame: {
-              method: "mcpServer/startupStatus/updated",
-              params: {
-                threadId: nativeThreadId,
-                name: "example_mcp",
-                status: "starting",
-                error: null,
-                failureReason: null,
-              },
-            },
-          },
-          {
-            type: "emit_inbound",
-            label: "mcp-failed",
-            frame: {
-              method: "mcpServer/startupStatus/updated",
-              params: {
-                threadId: nativeThreadId,
-                name: "example_mcp",
-                status: "failed",
-                error: startupError,
-                failureReason: null,
-              },
-            },
-          },
+          startupStatus("starting"),
+          startupStatus("failed", startupError),
           {
             type: "emit_inbound",
             label: "mcp-not-logged-in",
@@ -4026,6 +4012,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const turnStart = preamble.findIndex(
           (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
         );
+        const followUpTurnId = `${nativeTurnId}-follow-up`;
+        const followUp = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: followUpTurnId,
+          prompt: "use example_mcp",
+        })
+          .slice(turnStart)
+          .map((entry) =>
+            entry.type !== "runtime_exit" && Predicate.isObject(entry.frame) && entry.frame.id === 3
+              ? { ...entry, frame: { ...entry.frame, id: 4 } }
+              : entry,
+          );
         const transcript = makeCodexReplayTranscript({
           scenario: "codex-mcp-startup-failed",
           entries: [
@@ -4043,27 +4041,53 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
+            ...followUp,
+            startupStatus("starting"),
+            startupStatus("failed", startupError),
+            startupStatus("failed", otherError),
+            startupStatus("ready"),
+            startupStatus("failed", otherError),
+            {
+              type: "emit_inbound",
+              label: "follow-up complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: followUpTurnId, status: "completed" }),
+                },
+              },
+            },
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("mcp-startup-failed-attempt"),
-            text: "use example_mcp",
-          }),
-        );
-        yield* harness.firstTerminal;
+        for (const ordinal of [1, 2]) {
+          yield* harness.runtime.startTurn({
+            ...makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`mcp-startup-failed-attempt-${ordinal}`),
+              text: "use example_mcp",
+            }),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+          });
+          yield* harness.awaitTerminal(ordinal);
+        }
         const notices = harness.events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
-            ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
+            ? [[event.turnItem.message, event.turnItem.mcpSignIn?.server ?? null]]
             : [],
         );
         assert.deepEqual(notices, [
-          ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
+          [startupError, null],
+          [
+            "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
+            "login_mcp",
+          ],
+          [otherError, null],
+          [otherError, null],
         ]);
       }).pipe(
         Effect.provide(

@@ -7,7 +7,6 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import * as Cache from "effect/Cache";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -143,46 +142,40 @@ const enrichedSnapshotSecond: ServerProvider = {
 };
 
 describe("makeManagedServerProvider", () => {
-  it.effect("invalidates cached usage and queues one refresh behind an in-flight refresh", () =>
+  it.effect("queues one usage refresh behind an in-flight refresh", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const calls = yield* Ref.make(0);
         const probeStarted = yield* Deferred.make<void>();
         const releaseProbe = yield* Deferred.make<void>();
-        const cache = yield* Cache.makeWith(
-          () =>
-            Effect.gen(function* () {
-              const count = yield* Ref.updateAndGet(calls, (count) => count + 1);
-              if (count === 2) {
-                yield* Deferred.succeed(probeStarted, undefined);
-                yield* Deferred.await(releaseProbe);
-              }
-              return {
-                ...refreshedSnapshot,
-                usageLimits: {
-                  checkedAt: refreshedSnapshot.checkedAt,
-                  windows: [
-                    {
-                      id: "five_hour",
-                      kind: "session",
-                      label: "Session",
-                      usedPercent: count === 1 ? 20 : 100,
-                    },
-                  ],
+        const checkProvider = Effect.gen(function* () {
+          const count = yield* Ref.updateAndGet(calls, (count) => count + 1);
+          if (count === 2) {
+            yield* Deferred.succeed(probeStarted, undefined);
+            yield* Deferred.await(releaseProbe);
+          }
+          return {
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: refreshedSnapshot.checkedAt,
+              windows: [
+                {
+                  id: "five_hour",
+                  kind: "session",
+                  label: "Session",
+                  usedPercent: count === 1 ? 20 : 100,
                 },
-              } satisfies ServerProvider;
-            }),
-          { capacity: 1, timeToLive: () => "5 minutes" },
-        );
-        const warmed = yield* Cache.get(cache, "claude");
+              ],
+            },
+          } satisfies ServerProvider;
+        });
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.die("usage refresh must not resolve maintenance"),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: () => false,
-          initialSnapshot: () => Effect.succeed(warmed),
-          checkProvider: Cache.get(cache, "claude"),
-          invalidateUsageCache: Cache.invalidateAll(cache),
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider,
           refreshOnInterval: false,
         });
         yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);

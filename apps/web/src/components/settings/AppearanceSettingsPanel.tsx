@@ -6,7 +6,6 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   type ChatWidth,
   type HtmlPreviewWidth,
-  type EffortDisplay,
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
@@ -14,6 +13,7 @@ import {
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
+  ThinkingSliderStyle,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -38,6 +38,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import { THINKING_SLIDER_LABELS, ThinkingSliderPreview } from "../chat/ThinkingSlider";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -85,11 +86,6 @@ const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
   chat: msg("Match chat", { $context: "HTML preview width" }),
   wide: CHAT_WIDTH_LABELS.wide,
   full: CHAT_WIDTH_LABELS.full,
-};
-
-const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
-  label: msg("Word", { $context: "show effort as a word" }),
-  bars: msg("Bars", { $context: "show effort as bars" }),
 };
 
 export function AppearanceSettingsPanel() {
@@ -345,44 +341,57 @@ export function AppearanceSettingsPanel() {
         />
         <ThreadDetailsItemsRow />
         <SettingsRow
-          {...searchableSetting("effort-display")}
+          {...searchableSetting("thinking-slider-style")}
           description={gt(
-            "Show reasoning effort in the composer as its name, such as High, or as bars.",
+            "Choose the animated theme used by the thinking level slider in the model picker.",
           )}
           resetAction={
-            settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+            settings.thinkingSliderStyle !== DEFAULT_UNIFIED_SETTINGS.thinkingSliderStyle ? (
               <SettingResetButton
-                ariaLabel={gt("Reset effort display to default")}
+                ariaLabel={gt("Reset thinking slider style to default")}
                 onClick={() =>
-                  updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                  updateSettings({
+                    thinkingSliderStyle: DEFAULT_UNIFIED_SETTINGS.thinkingSliderStyle,
+                  })
                 }
               />
             ) : null
           }
           control={
             <div className="w-full sm:w-40">
-              <Select
-                value={settings.effortDisplay}
+              <Select<ThinkingSliderStyle>
+                value={settings.thinkingSliderStyle}
                 onValueChange={(value) => {
-                  if (value === "bars" || value === "label")
-                    updateSettings({ effortDisplay: value });
+                  if (value !== null) updateSettings({ thinkingSliderStyle: value });
                 }}
               >
                 <SelectTrigger
                   size="sm"
                   className="w-full min-w-0"
-                  aria-label={gt("Effort display")}
+                  aria-label={gt("Thinking slider style")}
                 >
-                  <SelectValue>{m(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}</SelectValue>
+                  <SelectValue>
+                    {m(THINKING_SLIDER_LABELS[settings.thinkingSliderStyle])}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="label">{gt("Word (default)")}</SelectItem>
-                  <SelectItem value="bars">{m(EFFORT_DISPLAY_LABELS.bars)}</SelectItem>
+                  {ThinkingSliderStyle.literals.map((style) => (
+                    <SelectItem key={style} value={style}>
+                      {m(THINKING_SLIDER_LABELS[style])}
+                    </SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </div>
           }
-        />
+        >
+          <div className="pt-2 pb-2">
+            <ThinkingSliderPreview
+              key={settings.thinkingSliderStyle}
+              style={settings.thinkingSliderStyle}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow
           {...searchableSetting("math-rendering")}
           description={gt(

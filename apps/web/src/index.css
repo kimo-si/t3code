@@ -595,12 +595,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
       linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
     background-size:
-      4.5rem 100%,
+      5.5rem 100%,
       100% 100%;
     background-repeat: no-repeat;
     background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
+    animation: live-tool-shine 1.45s linear infinite;
     animation-play-state: var(--visible-animation-state, paused);
+    will-change: background-position;
   }
 }
 
@@ -612,24 +613,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @keyframes live-activity-focus {
   from {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translateX(100%);
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 @keyframes live-activity-focus-counter {
   from {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
   }
 }
 
 @utility live-activity-focus {
-  --live-activity-focus-width: 4.5rem;
+  --live-activity-focus-width: 5.5rem;
 
   right: auto;
   left: calc(-1 * var(--live-activity-focus-width));
@@ -637,11 +638,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0,
-    rgb(0 0 0 / 12%) 0.675rem,
-    rgb(0 0 0 / 55%) 1.575rem,
-    black 2.25rem,
-    rgb(0 0 0 / 55%) 2.925rem,
-    rgb(0 0 0 / 12%) 3.825rem,
+    rgb(0 0 0 / 10%) calc(var(--live-activity-focus-width) * 0.14),
+    rgb(0 0 0 / 50%) calc(var(--live-activity-focus-width) * 0.34),
+    black calc(var(--live-activity-focus-width) * 0.5),
+    rgb(0 0 0 / 50%) calc(var(--live-activity-focus-width) * 0.66),
+    rgb(0 0 0 / 10%) calc(var(--live-activity-focus-width) * 0.86),
     transparent var(--live-activity-focus-width),
     transparent 100%
   );
@@ -649,16 +650,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   mask-image: linear-gradient(
     to right,
     transparent 0,
-    rgb(0 0 0 / 12%) 0.675rem,
-    rgb(0 0 0 / 55%) 1.575rem,
-    black 2.25rem,
-    rgb(0 0 0 / 55%) 2.925rem,
-    rgb(0 0 0 / 12%) 3.825rem,
+    rgb(0 0 0 / 10%) calc(var(--live-activity-focus-width) * 0.14),
+    rgb(0 0 0 / 50%) calc(var(--live-activity-focus-width) * 0.34),
+    black calc(var(--live-activity-focus-width) * 0.5),
+    rgb(0 0 0 / 50%) calc(var(--live-activity-focus-width) * 0.66),
+    rgb(0 0 0 / 10%) calc(var(--live-activity-focus-width) * 0.86),
     transparent var(--live-activity-focus-width),
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation: live-activity-focus 1.45s linear infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -671,7 +672,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation: live-activity-focus-counter 1.45s linear infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 

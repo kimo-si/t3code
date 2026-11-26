@@ -19,7 +19,7 @@ export {
   parseGrokModelsCliOutput,
 } from "./server/status.ts";
 export { makeGrokTextGeneration } from "./server/textGeneration.ts";
-export { grokUsageResponseToLimits, readGrokAccount } from "./server/usageLimits.ts";
+export { readGrokAccountEmail } from "./server/account.ts";
 export {
   extractXAiAcpSubagentUpdate,
   makeXAiPromptCompletionRuntime,

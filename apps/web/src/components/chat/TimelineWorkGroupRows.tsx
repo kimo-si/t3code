@@ -592,15 +592,14 @@ function LiveActivityContent({
         ) : null
       }
       label={
-        <span
-          className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            active && "live-tool-shine",
-          )}
-        >
-          {label}
-        </span>
+        active ? (
+          <span className="relative block max-w-full overflow-hidden truncate">
+            {label}
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          </span>
+        ) : (
+          <span className={cn("block truncate", highlighted && "text-foreground")}>{label}</span>
+        )
       }
       trailing={
         showTrailingFailureMark ? (

@@ -1,3 +1,4 @@
+import { isHiddenUiOption } from "@t3tools/client-runtime/model-traits";
 import {
   type ModelCapabilities,
   ProviderDriverKind,
@@ -213,7 +214,11 @@ export function descriptorsFromCapabilities(
   driverKind: ProviderDriverKind | null,
 ): EditorDescriptor[] {
   return (capabilities?.optionDescriptors ?? [])
-    .filter((descriptor) => driverKind !== "claudeAgent" || descriptor.id !== "contextWindow")
+    .filter(
+      (descriptor) =>
+        !isHiddenUiOption(descriptor) &&
+        (driverKind !== "claudeAgent" || descriptor.id !== "contextWindow"),
+    )
     .map(descriptorToEditor);
 }
 
