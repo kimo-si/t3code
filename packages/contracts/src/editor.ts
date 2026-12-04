@@ -148,8 +148,23 @@ export const EDITORS = [
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
-export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
+export const CUSTOM_EDITOR_ID = "custom" as const;
+
+export const EditorId = Schema.Literals([...EDITORS.map((e) => e.id), CUSTOM_EDITOR_ID]);
 export type EditorId = typeof EditorId.Type;
+
+const CUSTOM_APP_EXTENSION_PATTERN = /\.(?:app|exe|cmd|bat|com)$/i;
+
+/** Returns the executable or bundle name for a custom application path, or null when blank. */
+export function customEditorDisplayName(appPath: string): string | null {
+  const trimmed = appPath.trim().replace(/[\\/]+$/, "");
+  if (trimmed.length === 0) return null;
+  const separator = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const base = separator === -1 ? trimmed : trimmed.slice(separator + 1);
+  if (base.length === 0) return null;
+  const stripped = base.replace(CUSTOM_APP_EXTENSION_PATTERN, "");
+  return stripped.length > 0 ? stripped : base;
+}
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
@@ -157,6 +172,8 @@ export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 export const LaunchEditorInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   editor: EditorId,
+  /** Custom application bundle or executable path; required when editor is "custom". */
+  customAppPath: Schema.optional(TrimmedNonEmptyString),
   /** When present, cwd is an exact path; {} opens it without a position. Omit for diagnostic suffix parsing. */
   position: Schema.optional(
     Schema.Struct({
@@ -168,6 +185,8 @@ export const LaunchEditorInput = Schema.Struct({
   projectRoot: Schema.optional(TrimmedNonEmptyString),
   /** Only for file-manager; requires the server's shellRevealInFileManager capability. */
   reveal: Schema.optional(Schema.Boolean),
+  /** Only for file-manager; opens in Google Chrome when installed, falling back to the default app. */
+  browser: Schema.optional(Schema.Literal("chrome")),
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 

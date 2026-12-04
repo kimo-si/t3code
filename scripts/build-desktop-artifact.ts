@@ -128,6 +128,7 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
+  readonly macLightIconPng: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -1663,11 +1664,11 @@ const BuildEnvConfig = Config.all({
   wslRuntime: Config.String("T3CODE_DESKTOP_WSL_RUNTIME").pipe(Config.option),
 });
 
-const MockUpdateServerPortSchema = Schema.NumberFromString.check(
+const TcpPortSchema = Schema.NumberFromString.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: 65535 }),
 );
-const decodeMockUpdateServerPort = Schema.decodeUnknownEffect(MockUpdateServerPortSchema);
+const decodeTcpPort = Schema.decodeUnknownEffect(TcpPortSchema);
 
 function invalidMockUpdateServerPortReason(
   configuredPort: string,
@@ -1693,7 +1694,7 @@ export const resolveMockUpdateServerPort = Effect.fn("resolveMockUpdateServerPor
     return undefined;
   }
 
-  return yield* decodeMockUpdateServerPort(port);
+  return yield* decodeTcpPort(port);
 });
 
 export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
@@ -2538,6 +2539,7 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
 const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function* (
   stageResourcesDir: string,
   sourcePng: string,
+  lightSourcePng: string,
   verbose: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -2554,12 +2556,28 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
   });
 
   const iconPngPath = path.join(stageResourcesDir, "icon.png");
+  const lightIconPngPath = path.join(stageResourcesDir, "icon-light.png");
   const iconIcnsPath = path.join(stageResourcesDir, "icon.icns");
+
+  if (!(yield* fs.exists(lightSourcePng))) {
+    return yield* new DesktopIconSourceMissingError({
+      platform: "mac",
+      sourcePath: lightSourcePng,
+    });
+  }
 
   yield* runCommand(ChildProcess.make({})`sips -z 512 512 ${sourcePng} --out ${iconPngPath}`, {
     label: "sips mac icon",
     verbose,
   });
+
+  yield* runCommand(
+    ChildProcess.make({})`sips -z 512 512 ${lightSourcePng} --out ${lightIconPngPath}`,
+    {
+      label: "sips mac light icon",
+      verbose,
+    },
+  );
 
   yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
 });
@@ -2770,6 +2788,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
+      macLightIconPng: BRAND_ASSET_PATHS.productionLightMacIconPng,
       linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
       windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
     };
@@ -2777,6 +2796,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
 
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    macLightIconPng: BRAND_ASSET_PATHS.productionLightMacIconPng,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
@@ -2818,6 +2838,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  macProxyEnvironment?: Readonly<Record<string, string>>,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2881,6 +2902,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
+        ...(macProxyEnvironment ? { LSEnvironment: macProxyEnvironment } : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -3052,7 +3074,12 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   verbose: boolean,
 ) {
   if (platform === "mac") {
-    yield* stageMacIcons(stageResourcesDir, iconAssets.macIconPng, verbose);
+    yield* stageMacIcons(
+      stageResourcesDir,
+      iconAssets.macIconPng,
+      iconAssets.macLightIconPng,
+      verbose,
+    );
     return;
   }
 
@@ -3640,6 +3667,74 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
   },
 );
 
+const isMacLaunchEnvironmentPlist = Schema.is(
+  Schema.Struct({ LSEnvironment: Schema.Record(Schema.String, Schema.String) }),
+);
+
+const validateMacDmgProxyEnvironment = Effect.fn("desktopArtifact.validateMacDmgProxyEnvironment")(
+  function* (
+    stageDistDir: string,
+    productName: string,
+    expected: Readonly<Record<string, string>>,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const images = (yield* fs.readDirectory(stageDistDir)).filter((entry) =>
+      entry.endsWith(".dmg"),
+    );
+    if (images.length === 0) {
+      return yield* Effect.fail(new Error(`No macOS disk image found in ${stageDistDir}.`));
+    }
+
+    for (const image of images) {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const mount = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-dmg-verify-" });
+          yield* Effect.acquireUseRelease(
+            runCommand(
+              ChildProcess.make("hdiutil", [
+                "attach",
+                path.join(stageDistDir, image),
+                "-readonly",
+                "-nobrowse",
+                "-mountpoint",
+                mount,
+                "-quiet",
+              ]),
+              { label: `Mount ${image} for proxy verification`, verbose: false },
+            ),
+            () =>
+              Effect.gen(function* () {
+                const source = yield* fs.readFileString(
+                  path.join(mount, `${productName}.app`, "Contents", "Info.plist"),
+                );
+                const plist: unknown = yield* Effect.try(() => Plist.parse(source));
+                if (
+                  !isMacLaunchEnvironmentPlist(plist) ||
+                  Object.entries(expected).some(
+                    ([key, value]) => plist.LSEnvironment[key] !== value,
+                  )
+                ) {
+                  return yield* Effect.fail(
+                    new Error(`${image} is missing the configured macOS proxy environment.`),
+                  );
+                }
+              }),
+            () =>
+              runCommand(ChildProcess.make("hdiutil", ["detach", mount, "-quiet"]), {
+                label: `Unmount ${image}`,
+                verbose: false,
+              }),
+          );
+        }),
+      );
+    }
+    yield* Effect.log(
+      "[desktop-artifact] Verified the proxy configuration inside the macOS disk image.",
+    );
+  },
+);
+
 export class LinuxPackagedAppMissingError extends Schema.TaggedError<LinuxPackagedAppMissingError>()(
   "LinuxPackagedAppMissingError",
   { stageDistDir: Schema.String },
@@ -3681,6 +3776,35 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (hostPlatform === "darwin" && options.platform === "mac") {
     yield* preflightMacDesktopBuild(options.arch);
   }
+  const macBuildEnv =
+    options.platform === "mac" ? yield* Effect.try(() => loadRepoEnv({ repoRoot })) : undefined;
+  const configuredProxyPort = macBuildEnv?.T3CODE_DESKTOP_LOCAL_PROXY_PORT;
+  const proxyPort =
+    configuredProxyPort === undefined
+      ? undefined
+      : yield* decodeTcpPort(configuredProxyPort).pipe(
+          Effect.mapError(
+            (cause) =>
+              new Error("T3CODE_DESKTOP_LOCAL_PROXY_PORT must be a TCP port from 1 to 65535.", {
+                cause,
+              }),
+          ),
+        );
+  const proxyUrl = proxyPort === undefined ? undefined : `http://127.0.0.1:${proxyPort}`;
+  const macProxyEnvironment =
+    proxyUrl === undefined
+      ? undefined
+      : {
+          HTTP_PROXY: proxyUrl,
+          HTTPS_PROXY: proxyUrl,
+          ALL_PROXY: proxyUrl,
+          http_proxy: proxyUrl,
+          https_proxy: proxyUrl,
+          all_proxy: proxyUrl,
+          NO_PROXY: "localhost,127.0.0.1,::1,[::1]",
+          no_proxy: "localhost,127.0.0.1,::1,[::1]",
+          NODE_USE_ENV_PROXY: "1",
+        };
   if (hostPlatform === "win32" && options.platform === "win") {
     yield* preflightWindowsDesktopBuild({
       arch: options.arch,
@@ -3903,6 +4027,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     {
       macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+      macLightIconPng: path.join(repoRoot, iconAssets.macLightIconPng),
       linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
       windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
     },
@@ -3914,9 +4039,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
 
   const configuredMacPasskeySigning =
-    options.platform === "mac" && options.signed
+    macBuildEnv !== undefined && options.signed
       ? yield* Effect.try({
-          try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
+          try: () => resolveMacPasskeySigningConfiguration(macBuildEnv),
           catch: MacPasskeySigningConfigurationResolutionError.fromCause,
         })
       : undefined;
@@ -4000,6 +4125,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      macProxyEnvironment,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4182,6 +4308,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+  }
+  if (options.target === "dmg" && macProxyEnvironment !== undefined) {
+    yield* validateMacDmgProxyEnvironment(
+      stageDistDir,
+      resolveDesktopProductName(appVersion),
+      macProxyEnvironment,
+    );
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(

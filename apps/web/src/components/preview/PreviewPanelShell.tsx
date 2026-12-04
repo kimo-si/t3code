@@ -169,7 +169,7 @@ function PreviewPanelShellFrame(
             : "shrink-0 border-l border-border"
           : "w-full",
         collapsible &&
-          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-drawer",
         collapsible && open && "[[data-panel-animations=true]_&]:starting:w-0!",
         collapsible && !open && "pointer-events-none",
       )}
@@ -203,10 +203,19 @@ function PreviewPanelShellFrame(
           className={cn(
             "flex h-full min-h-0 min-w-0 flex-col",
             collapsible && !maximized && "shrink-0",
+            collapsible &&
+              "[[data-panel-animations=true]_&]:transition-opacity [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-drawer",
+            collapsible && open && "[[data-panel-animations=true]_&]:starting:opacity-0",
+            collapsible && !open && "opacity-0",
           )}
           style={
-            collapsible && !maximized
-              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
+            collapsible
+              ? {
+                  ...(!maximized
+                    ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
+                    : undefined),
+                  ...(suppressWidthTransition ? { transitionDuration: "0ms" } : undefined),
+                }
               : undefined
           }
         >

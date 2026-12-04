@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -24,8 +24,19 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  readEnvironmentServerConfigLoaded,
+  readThreadShell,
+  useProjects,
+  useServerConfigs,
+  useQuietThreadShells,
+} from "../state/entities";
+import { threadEnvironment } from "../state/threads";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -34,6 +45,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -95,7 +107,7 @@ describe("sidebar header new thread", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
+      sidebarProjectFoldersEnabled: scenario.mode === "boring",
     });
     const projects = [project("active"), project("idle")].slice(0, scenario.count);
     const currentProjectRef = {
@@ -140,7 +152,10 @@ describe("sidebar project folder new thread", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarProjectFoldersEnabled: true,
+    });
     const primary = EnvironmentId.make("local");
     const dev1 = EnvironmentId.make("dev1");
     const repositoryIdentity = {
@@ -190,6 +205,319 @@ describe("sidebar project folder new thread", () => {
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
+  });
+});
+
+describe("sidebar default project folders and branch quick-create", () => {
+  it("groups threads into collapsible folders, hides device inline while keeping it on hover, and adds + right of Settle", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaMainThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-main"),
+      projectId: alpha.id,
+      title: "Fix sidebar layout",
+      branch: "main",
+      worktreePath: null,
+    });
+    const betaWorktreeThread = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("beta-wt"),
+      projectId: beta.id,
+      title: "Feature branch work",
+      branch: "feat/tree",
+      worktreePath: "/tmp/beta-tree",
+    });
+    const betaNoBranchThread = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("beta-plain"),
+      projectId: beta.id,
+      title: "Scratch note",
+      branch: null,
+      worktreePath: null,
+    });
+    const routeThreadRef = scopeThreadRef(alpha.environmentId, alphaMainThread.id);
+    const startThread = vi.fn().mockResolvedValue(null);
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      alphaMainThread,
+      betaWorktreeThread,
+      betaNoBranchThread,
+    ]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      {
+        environmentId: alpha.environmentId,
+        label: "Studio MacBook Pro",
+      },
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { capabilities: {} },
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => {
+      vi.mocked(useEnvironmentIdentities).mockReturnValue([]);
+      vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    });
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: alphaMainThread,
+      defaultProjectRef: scopeProjectRef(alpha.environmentId, alpha.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef,
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+      { router: "/local/alpha-main" },
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+    const alphaFolder = screen.getByRole("button", { name: /^alpha/ });
+    const betaFolder = screen.getByRole("button", { name: /^beta/ });
+    await expect.element(alphaFolder).toHaveAttribute("aria-expanded", "true");
+    await expect.element(betaFolder).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(screen.getByTestId("sidebar-row-folder").filter({ hasText: "Fix sidebar layout" }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId("sidebar-row-folder").filter({ hasText: "Feature branch work" }))
+      .toBeInTheDocument();
+
+    // Device label stays hidden inside the thread row itself.
+    expect(screen.container.textContent).not.toContain("Studio MacBook Pro");
+
+    // Hovering the thread row still reveals the device label in the hover card.
+    const alphaRow = screen
+      .getByTestId("sidebar-row-folder")
+      .filter({ hasText: "Fix sidebar layout" });
+    await userEvent.hover(alphaRow.getByText("Fix sidebar layout"));
+    await expect.element(page.getByText("Studio MacBook Pro")).toBeVisible();
+
+    // The + button sits immediately to the right of Settle thread and creates a thread on that branch.
+    const betaWorktreeRow = screen
+      .getByTestId("sidebar-row-folder")
+      .filter({ hasText: "Feature branch work" })
+      .element();
+    const settleBtn = betaWorktreeRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="Settle thread"]',
+    );
+    const plusBtn = betaWorktreeRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="New thread on feat/tree"]',
+    );
+    expect(settleBtn).not.toBeNull();
+    expect(plusBtn).not.toBeNull();
+    expect(settleBtn!.nextElementSibling).toBe(plusBtn);
+
+    await act(() => plusBtn!.click());
+    expect(startThread).toHaveBeenCalledWith(scopeProjectRef(beta.environmentId, beta.id), {
+      branch: "feat/tree",
+      worktreePath: "/tmp/beta-tree",
+      envMode: "worktree",
+      startFromOrigin: false,
+    });
+    expect(navigate).not.toHaveBeenCalled();
+
+    // Local checkout thread creates a local thread on its branch.
+    const alphaPlusBtn = alphaRow
+      .element()
+      .querySelector<HTMLButtonElement>('button[aria-label="New thread on main"]');
+    expect(alphaPlusBtn).not.toBeNull();
+    await act(() => alphaPlusBtn!.click());
+    expect(startThread).toHaveBeenLastCalledWith(scopeProjectRef(alpha.environmentId, alpha.id), {
+      branch: "main",
+      worktreePath: null,
+      envMode: "local",
+      startFromOrigin: false,
+    });
+
+    // A branchless thread omits the branch + button.
+    const plainRow = screen
+      .getByTestId("sidebar-row-folder")
+      .filter({ hasText: "Scratch note" })
+      .element();
+    expect(plainRow.querySelector('button[aria-label^="New thread on "]')).toBeNull();
+
+    // Clicking the beta project folder collapses and re-expands its threads.
+    await userEvent.click(betaFolder);
+    await expect.element(betaFolder).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(screen.getByTestId("sidebar-row-folder").filter({ hasText: "Feature branch work" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(betaFolder);
+    await expect.element(betaFolder).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(screen.getByTestId("sidebar-row-folder").filter({ hasText: "Feature branch work" }))
+      .toBeInTheDocument();
+  });
+
+  it("settles all active threads in an expanded or collapsed project folder in one click or context menu action", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaOne = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-1"),
+      projectId: alpha.id,
+      title: "Alpha one",
+    });
+    const alphaTwo = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-2"),
+      projectId: alpha.id,
+      title: "Alpha two",
+    });
+    const alphaPinned = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-pinned"),
+      projectId: alpha.id,
+      title: "Alpha pinned",
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+      pinOrderKey: "a0",
+    });
+    const betaOne = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("beta-1"),
+      projectId: beta.id,
+      title: "Beta one",
+    });
+    const betaTwo = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("beta-2"),
+      projectId: beta.id,
+      title: "Beta two",
+    });
+    const allThreads = [alphaOne, alphaTwo, alphaPinned, betaOne, betaTwo];
+    const routeThreadRef = scopeThreadRef(alpha.environmentId, alphaOne.id);
+    const settleMutation = vi.fn(
+      async (_arg: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly threadId: ThreadId };
+      }) => ({
+        _tag: "Success" as const,
+        value: undefined,
+      }),
+    );
+    const contextMenuShow = vi.fn().mockResolvedValue("settle");
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(allThreads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { capabilities: {} },
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(readThreadShell).mockImplementation(
+      (ref) =>
+        allThreads.find(
+          (candidate) =>
+            candidate.environmentId === ref.environmentId && candidate.id === ref.threadId,
+        ) ?? null,
+    );
+    vi.mocked(useOrchestrationCommand).mockImplementation((command) =>
+      command === threadEnvironment.settle
+        ? (settleMutation as never)
+        : (vi.fn().mockResolvedValue({ _tag: "Success", value: undefined }) as never),
+    );
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: contextMenuShow },
+    } as unknown as LocalApi);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: alphaOne,
+      defaultProjectRef: scopeProjectRef(alpha.environmentId, alpha.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useServerConfigs).mockReturnValue(new Map());
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+      { router: "/local/alpha-1" },
+    );
+
+    // Collapsing alpha hides Alpha two, yet settling alpha still settles both alpha active threads
+    // (leaving the pinned thread alone) and advances past co-settling alpha threads to Beta one.
+    const alphaFolder = screen.getByRole("button", { name: /^alpha/ });
+    await userEvent.click(alphaFolder);
+    await expect.element(alphaFolder).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "Settle all threads in alpha" }));
+    await vi.waitFor(() => expect(settleMutation).toHaveBeenCalledTimes(2));
+    expect(settleMutation.mock.calls.map(([arg]) => arg)).toEqual([
+      { environmentId: alpha.environmentId, input: { threadId: alphaOne.id } },
+      { environmentId: alpha.environmentId, input: { threadId: alphaTwo.id } },
+    ]);
+
+    // Right-clicking beta offers "Settle all 2 threads" and settles beta's active threads.
+    settleMutation.mockClear();
+    const betaFolder = screen.getByRole("button", { name: /^beta/ });
+    await userEvent.click(betaFolder, { button: "right" });
+    await vi.waitFor(() => expect(contextMenuShow).toHaveBeenCalledOnce());
+    expect(contextMenuShow.mock.calls[0]?.[0]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "settle", label: "Settle all 2 threads" }),
+      ]),
+    );
+    await vi.waitFor(() => expect(settleMutation).toHaveBeenCalledTimes(2));
+    expect(settleMutation.mock.calls.map(([arg]) => arg)).toEqual([
+      { environmentId: beta.environmentId, input: { threadId: betaOne.id } },
+      { environmentId: beta.environmentId, input: { threadId: betaTwo.id } },
+    ]);
   });
 });
 

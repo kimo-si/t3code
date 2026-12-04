@@ -597,6 +597,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (
+      item.type === "system_notice" &&
+      item.mcpSignIn === undefined &&
+      item.nativeItemRef?.driver === "codex" &&
+      item.nativeItemRef.nativeId.startsWith("mcp-startup-failed:") &&
+      item.message.includes("connection closed: initialize response")
+    )
+      continue;
+    if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"

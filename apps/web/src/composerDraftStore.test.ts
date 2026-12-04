@@ -2645,6 +2645,39 @@ describe("composerDraftStore inline context references", () => {
     expect(draft?.reviewComments).toEqual([reviewComment]);
     expect(draft?.previewAnnotations).toEqual([annotation]);
   });
+
+  it("delegates appendPromptText to a registered handler and falls back to the draft store", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "hello");
+    const calls: Array<{ text: string; ensureLeadingBoundary: boolean | undefined }> = [];
+    const unregister = store.setPromptEndInsertionHandler(threadRef, (text, options) => {
+      calls.push({ text, ensureLeadingBoundary: options?.ensureLeadingBoundary });
+      return true;
+    });
+
+    store.appendPromptText(threadRef, "[Assistant quote](x) ", { ensureLeadingBoundary: true });
+    expect(calls).toEqual([{ text: "[Assistant quote](x) ", ensureLeadingBoundary: true }]);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("hello");
+
+    unregister?.();
+    store.appendPromptText(threadRef, "", { ensureLeadingBoundary: true });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("hello");
+
+    store.appendPromptText(threadRef, "[Assistant quote](x) ", { ensureLeadingBoundary: true });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("hello [Assistant quote](x) ");
+
+    store.appendPromptText(threadRef, "[Assistant quote](y) ", { ensureLeadingBoundary: true });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(
+      "hello [Assistant quote](x) [Assistant quote](y) ",
+    );
+
+    const decliningCleanup = store.setPromptEndInsertionHandler(threadRef, () => false);
+    store.appendPromptText(threadRef, "more", { ensureLeadingBoundary: true });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(
+      "hello [Assistant quote](x) [Assistant quote](y) more",
+    );
+    decliningCleanup?.();
+  });
 });
 
 describe("composerDraftStore attachment references", () => {

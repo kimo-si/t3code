@@ -463,6 +463,27 @@ export type ComposerContextInsertionHandler = (
 ) => boolean;
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
+export type ComposerPromptEndInsertionHandler = (
+  text: string,
+  options?: { readonly ensureLeadingBoundary?: boolean },
+) => boolean;
+const promptEndInsertionHandlers = new Map<string, ComposerPromptEndInsertionHandler>();
+
+function registerThreadHandler<Handler>(
+  handlers: Map<string, Handler>,
+  threadKey: string | null,
+  handler: Handler | null,
+): (() => void) | undefined {
+  if (!threadKey) return undefined;
+  if (handler) handlers.set(threadKey, handler);
+  else handlers.delete(threadKey);
+  return () => {
+    if (handlers.get(threadKey) === handler) {
+      handlers.delete(threadKey);
+    }
+  };
+}
+
 export interface ComposerThreadDraftState {
   prompt: string;
   images: ComposerImageAttachment[];
@@ -643,6 +664,11 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  appendPromptText: (
+    threadRef: ComposerThreadTarget,
+    text: string,
+    options?: { readonly ensureLeadingBoundary?: boolean },
+  ) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -735,6 +761,10 @@ interface ComposerDraftStoreState {
   setContextInsertionHandler: (
     threadRef: ComposerThreadTarget,
     handler: ComposerContextInsertionHandler | null,
+  ) => (() => void) | undefined;
+  setPromptEndInsertionHandler: (
+    threadRef: ComposerThreadTarget,
+    handler: ComposerPromptEndInsertionHandler | null,
   ) => (() => void) | undefined;
   setReviewComments: (
     threadRef: ComposerThreadTarget,
@@ -1042,6 +1072,25 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.runtimeMode === null &&
     draft.interactionMode === null
   );
+}
+
+function commitDraftPrompt(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey">,
+  threadKey: string,
+  prompt: string,
+): Pick<ComposerDraftStoreState, "draftsByThreadKey"> {
+  const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+  const nextDraft: ComposerThreadDraftState = {
+    ...existing,
+    prompt,
+  };
+  const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+  if (shouldRemoveDraft(nextDraft)) {
+    delete nextDraftsByThreadKey[threadKey];
+  } else {
+    nextDraftsByThreadKey[threadKey] = nextDraft;
+  }
+  return { draftsByThreadKey: nextDraftsByThreadKey };
 }
 
 function normalizeProviderDriverKind(value: unknown): ProviderDriverKind | null {
@@ -3317,19 +3366,24 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          set((state) => commitDraftPrompt(state, threadKey, prompt));
+        },
+        appendPromptText: (threadRef, text, options) => {
+          if (text.length === 0) return;
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          if (promptEndInsertionHandlers.get(threadKey)?.(text, options)) return;
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const nextDraft: ComposerThreadDraftState = {
-              ...existing,
-              prompt,
-            };
-            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              delete nextDraftsByThreadKey[threadKey];
-            } else {
-              nextDraftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey: nextDraftsByThreadKey };
+            const needsLeadingSpace =
+              (options?.ensureLeadingBoundary ?? false) &&
+              existing.prompt.length > 0 &&
+              !/\s$/.test(existing.prompt);
+            return commitDraftPrompt(
+              state,
+              threadKey,
+              `${existing.prompt}${needsLeadingSpace ? ` ${text}` : text}`,
+            );
           });
         },
         setTerminalContexts: (threadRef, contexts) => {
@@ -4174,17 +4228,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
-        setContextInsertionHandler: (threadRef, handler) => {
-          const threadKey = resolveComposerDraftKey(get(), threadRef);
-          if (!threadKey) return;
-          if (handler) contextInsertionHandlers.set(threadKey, handler);
-          else contextInsertionHandlers.delete(threadKey);
-          return () => {
-            if (contextInsertionHandlers.get(threadKey) === handler) {
-              contextInsertionHandlers.delete(threadKey);
-            }
-          };
-        },
+        setContextInsertionHandler: (threadRef, handler) =>
+          registerThreadHandler(
+            contextInsertionHandlers,
+            resolveComposerDraftKey(get(), threadRef),
+            handler,
+          ),
+        setPromptEndInsertionHandler: (threadRef, handler) =>
+          registerThreadHandler(
+            promptEndInsertionHandlers,
+            resolveComposerDraftKey(get(), threadRef),
+            handler,
+          ),
         setReviewComments: (threadRef, comments) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;

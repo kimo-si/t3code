@@ -5,6 +5,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useClientSettings } from "./hooks/useSettings";
 
 const PanelAnimationSuppressionContext = createContext(false);
+const PANEL_EXIT_SETTLE_BUFFER_MS = 32;
 
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
@@ -59,7 +60,10 @@ export function usePanelPresence<T>(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
   useEffect(() => {
     if (open || !animated) return;
-    const timeout = window.setTimeout(() => setPresent(false), durationMs);
+    const timeout = window.setTimeout(
+      () => setPresent(false),
+      durationMs + PANEL_EXIT_SETTLE_BUFFER_MS,
+    );
     return () => window.clearTimeout(timeout);
   }, [animated, durationMs, open]);
 

@@ -8,5 +8,11 @@
   "ember-light",
   "ember-dark",
   "iris-light",
-  "iris-dark"
+  "iris-dark",
+  "obsidian-slate-light",
+  "obsidian-slate-dark",
+  "warm-charcoal-light",
+  "warm-charcoal-dark",
+  "smoked-ash-light",
+  "smoked-ash-dark"
 ]

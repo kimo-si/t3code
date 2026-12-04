@@ -8,7 +8,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 
-import { useOpenInPreferredEditor } from "../editorPreferences";
+import { useCustomEditorPath, useOpenInPreferredEditor } from "../editorPreferences";
 import { useEnvironmentScope } from "../state/session";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -26,6 +26,7 @@ export function KeybindingsConfigWarning({
 }) {
   const gt = useGT();
   const canOpenEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [customEditorPath] = useCustomEditorPath();
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors);
 
   return (
@@ -35,7 +36,11 @@ export function KeybindingsConfigWarning({
         <Button
           size="xs"
           variant="outline"
-          disabled={!canOpenEditor || !configPath || availableEditors.length === 0}
+          disabled={
+            !canOpenEditor ||
+            !configPath ||
+            (availableEditors.length === 0 && customEditorPath === null)
+          }
           onClick={async () => {
             if (!configPath) return;
             const result = await openInEditor(configPath);

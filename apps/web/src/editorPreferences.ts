@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  CUSTOM_EDITOR_ID,
   EDITORS,
   EditorId,
   EnvironmentAuthorizationError,
@@ -16,6 +17,15 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
+import {
+  fileExtensionCandidates,
+  normalizeCustomEditorPath,
+  readFileFormatEditorRules,
+  resolveFormatEditorForPath,
+  useFileFormatEditorRules,
+  type FileFormatEditorRule,
+  type ResolvedFormatEditor,
+} from "./editorFormatRules";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
 import { m } from "./i18n/messages";
 import { shellEnvironment } from "./state/shell";
@@ -23,6 +33,55 @@ import { useAtomCommand } from "./state/use-atom-command";
 import { readEnvironmentScope } from "./state/session";
 
 const LAST_EDITOR_KEY = "t3code:last-editor";
+const CUSTOM_EDITOR_PATH_KEY = "t3code:custom-editor-path";
+
+export {
+  normalizeCustomEditorPath,
+  readFileFormatEditorRules,
+  resolveFormatEditorForPath,
+  useFileFormatEditorRules,
+  type FileFormatEditorRule,
+  type ResolvedFormatEditor,
+};
+
+export function useCustomEditorPath() {
+  const [storedPath, setStoredPath] = useLocalStorage(CUSTOM_EDITOR_PATH_KEY, "", Schema.String);
+  const customEditorPath = normalizeCustomEditorPath(storedPath);
+  const setCustomEditorPath = (next: string | null) => {
+    setStoredPath(normalizeCustomEditorPath(next) ?? "");
+  };
+  return [customEditorPath, setCustomEditorPath] as const;
+}
+
+export function readCustomEditorPath(): string | null {
+  try {
+    return normalizeCustomEditorPath(getLocalStorageItem(CUSTOM_EDITOR_PATH_KEY, Schema.String));
+  } catch (error) {
+    console.warn("Could not read the custom editor path.", error);
+    return null;
+  }
+}
+
+export function includeCustomEditor(
+  availableEditors: ReadonlyArray<EditorId>,
+  customEditorPath: string | null,
+): ReadonlyArray<EditorId> {
+  if (customEditorPath === null || availableEditors.includes(CUSTOM_EDITOR_ID)) {
+    return availableEditors;
+  }
+  return [...availableEditors, CUSTOM_EDITOR_ID];
+}
+
+export function canPickCustomEditorApplication(
+  serverPlatformOs: string | undefined,
+  clientPlatform: string,
+): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.desktopBridge?.pickApplication !== undefined &&
+    !(/^win(dows)?/i.test(clientPlatform) && serverPlatformOs === "linux")
+  );
+}
 
 export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<PreferredEditorEnvironmentRequiredError>()(
   "PreferredEditorEnvironmentRequiredError",
@@ -57,18 +116,44 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
-export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
+export function usePreferredEditor(
+  availableEditors: ReadonlyArray<EditorId>,
+  options?: { readonly allowCustom?: boolean },
+) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
+  const [customEditorPath] = useCustomEditorPath();
+  const hasCustom = (options?.allowCustom ?? true) && customEditorPath !== null;
 
   const effectiveEditor =
-    lastEditor && availableEditors.includes(lastEditor)
-      ? lastEditor
-      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+    lastEditor === CUSTOM_EDITOR_ID && hasCustom
+      ? CUSTOM_EDITOR_ID
+      : lastEditor && lastEditor !== CUSTOM_EDITOR_ID && availableEditors.includes(lastEditor)
+        ? lastEditor
+        : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ??
+          (hasCustom ? CUSTOM_EDITOR_ID : null));
 
   return [effectiveEditor, setLastEditor] as const;
 }
 
-function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
+function resolveAndPersistPreferredEditor(
+  availableEditors: readonly EditorId[],
+  targetPath: string,
+  applyFormatRules: boolean,
+): { readonly editor: EditorId; readonly customAppPath?: string } | null {
+  if (applyFormatRules && fileExtensionCandidates(targetPath).length > 0) {
+    const matched = resolveFormatEditorForPath(
+      targetPath,
+      availableEditors,
+      readFileFormatEditorRules(),
+      { allowCustom: true },
+    );
+    if (matched) {
+      return {
+        editor: matched.editor,
+        ...(matched.customAppPath === undefined ? {} : { customAppPath: matched.customAppPath }),
+      };
+    }
+  }
   const availableEditorIds = new Set(availableEditors);
   let stored: EditorId | null = null;
   try {
@@ -76,16 +161,33 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
   } catch (error) {
     console.warn("Could not read the preferred editor.", error);
   }
-  if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
+  if (stored === CUSTOM_EDITOR_ID) {
+    const customAppPath = readCustomEditorPath();
+    if (customAppPath !== null) {
+      return { editor: CUSTOM_EDITOR_ID, customAppPath };
+    }
+  } else if (stored && availableEditorIds.has(stored)) {
+    return { editor: stored };
+  }
+  const editor = EDITORS.find((candidate) => availableEditorIds.has(candidate.id))?.id ?? null;
   if (editor) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
     } catch (error) {
       console.warn("Could not save the preferred editor.", error);
     }
+    return { editor };
   }
-  return editor ?? null;
+  const customAppPath = readCustomEditorPath();
+  if (customAppPath !== null) {
+    try {
+      setLocalStorageItem(LAST_EDITOR_KEY, CUSTOM_EDITOR_ID, EditorId);
+    } catch (error) {
+      console.warn("Could not save the preferred editor.", error);
+    }
+    return { editor: CUSTOM_EDITOR_ID, customAppPath };
+  }
+  return null;
 }
 
 export function useOpenInPreferredEditor(
@@ -100,6 +202,7 @@ export function useOpenInPreferredEditor(
 
   return async (
     targetPath: string,
+    options?: { readonly applyFormatRules?: boolean },
   ): Promise<
     AtomCommandResult<
       EditorId,
@@ -128,8 +231,12 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
-    const editor = resolveAndPersistPreferredEditor(availableEditors);
-    if (!editor) {
+    const resolved = resolveAndPersistPreferredEditor(
+      availableEditors,
+      targetPath,
+      options?.applyFormatRules ?? true,
+    );
+    if (!resolved) {
       return AsyncResult.failure(
         Cause.fail(
           new PreferredEditorUnavailableError({
@@ -147,10 +254,11 @@ export function useOpenInPreferredEditor(
       input: {
         cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath,
         ...(uri ? { position: { line, column } } : {}),
-        editor,
+        editor: resolved.editor,
+        ...(resolved.customAppPath === undefined ? {} : { customAppPath: resolved.customAppPath }),
         ...(projectRoot ? { projectRoot } : {}),
       },
     });
-    return mapAtomCommandResult(result, () => editor);
+    return mapAtomCommandResult(result, () => resolved.editor);
   };
 }

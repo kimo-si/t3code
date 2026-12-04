@@ -1,3 +1,8 @@
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+  type MacDockIconStyle,
+} from "@t3tools/contracts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -6,10 +11,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Ref from "effect/Ref";
 
 import type * as Electron from "electron";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -71,12 +79,16 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
     on: () => Effect.void,
   } satisfies ElectronApp.ElectronApp["Service"]);
 
-const layerAssets = (png: Option.Option<string>) =>
+const layerAssets = (png: Option.Option<string>, lightPng: Option.Option<string> = Option.none()) =>
   Layer.succeed(DesktopAssets.DesktopAssets, {
     iconPaths: Effect.succeed({
       ico: Option.none(),
       icns: Option.none(),
       png,
+    }),
+    macDockIconPaths: Effect.succeed({
+      dark: png,
+      light: lightPng,
     }),
     resolveResourcePath: () => Effect.succeedNone,
   } satisfies DesktopAssets.DesktopAssets["Service"]);
@@ -115,6 +127,10 @@ const withIdentity = <A, E, R>(
     readonly legacyPathProbeError?: PlatformError.PlatformError;
     readonly packageJson?: string;
     readonly pngIconPath?: Option.Option<string>;
+    readonly lightPngIconPath?: Option.Option<string>;
+    readonly macDockIconStyle?: MacDockIconStyle;
+    readonly shouldUseDarkColors?: Effect.Effect<boolean>;
+    readonly styleRef?: Ref.Ref<MacDockIconStyle>;
   } = {},
 ) => {
   const calls: ElectronAppCalls = input.calls ?? {
@@ -139,7 +155,38 @@ const withIdentity = <A, E, R>(
               Effect.succeed(input.packageJson ?? '{"t3codeCommitHash":"abcdef1234567890"}'),
           }),
         ),
-        Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none())),
+        Layer.provideMerge(
+          layerAssets(input.pngIconPath ?? Option.none(), input.lightPngIconPath ?? Option.none()),
+        ),
+        Layer.provideMerge(
+          Layer.succeed(DesktopClientSettings.DesktopClientSettings, {
+            get: input.styleRef
+              ? Ref.get(input.styleRef).pipe(
+                  Effect.map((macDockIconStyle) =>
+                    Option.some({
+                      ...DEFAULT_CLIENT_SETTINGS,
+                      macDockIconStyle,
+                    } satisfies ClientSettings),
+                  ),
+                )
+              : Effect.succeed(
+                  input.macDockIconStyle
+                    ? Option.some({
+                        ...DEFAULT_CLIENT_SETTINGS,
+                        macDockIconStyle: input.macDockIconStyle,
+                      } satisfies ClientSettings)
+                    : Option.none(),
+                ),
+            set: () => Effect.void,
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.succeed(ElectronTheme.ElectronTheme, {
+            shouldUseDarkColors: input.shouldUseDarkColors ?? Effect.succeed(true),
+            setSource: () => Effect.void,
+            onUpdated: () => Effect.void,
+          }),
+        ),
         Layer.provideMerge(layerElectronApp(calls)),
         Layer.provideMerge(layerEnvironment(input.environment)),
       ),
@@ -207,4 +254,87 @@ describe("DesktopAppIdentity", () => {
       { calls, environment },
     );
   });
+
+  it.effect(
+    "applies the light macOS Dock icon even on packaged builds and restores dark on live toggle",
+    () =>
+      Effect.gen(function* () {
+        const calls: ElectronAppCalls = {
+          setAboutPanelOptions: [],
+          setDockIcon: [],
+          setName: [],
+        };
+        const darkPath = "/bundle/prod-resources/icon.png";
+        const lightPath = "/bundle/prod-resources/icon-light.png";
+
+        yield* withIdentity(
+          Effect.gen(function* () {
+            const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+            yield* identity.configure;
+            assert.deepEqual(calls.setDockIcon, []);
+
+            yield* identity.configureDockIcon("dark");
+            assert.deepEqual(calls.setDockIcon, []);
+
+            yield* identity.configureDockIcon("light");
+            assert.deepEqual(calls.setDockIcon, [lightPath]);
+
+            yield* identity.configureDockIcon("dark");
+            assert.deepEqual(calls.setDockIcon, [lightPath, darkPath]);
+
+            yield* identity.configureDockIcon("dark");
+            assert.deepEqual(calls.setDockIcon, [lightPath, darkPath]);
+          }),
+          {
+            calls,
+            environment: { platform: "darwin", isPackaged: true },
+            pngIconPath: Option.some(darkPath),
+            lightPngIconPath: Option.some(lightPath),
+            macDockIconStyle: "dark",
+          },
+        );
+      }),
+  );
+
+  it.effect("follows appearance when macDockIconStyle is system", () =>
+    Effect.gen(function* () {
+      const calls: ElectronAppCalls = {
+        setAboutPanelOptions: [],
+        setDockIcon: [],
+        setName: [],
+      };
+      const darkPath = "/bundle/prod-resources/icon.png";
+      const lightPath = "/bundle/prod-resources/icon-light.png";
+      const darkModeRef = yield* Ref.make(true);
+      const styleRef = yield* Ref.make<MacDockIconStyle>("system");
+
+      yield* withIdentity(
+        Effect.gen(function* () {
+          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+          yield* identity.configure;
+          assert.deepEqual(calls.setDockIcon, []);
+
+          yield* Ref.set(darkModeRef, false);
+          yield* identity.syncDockIcon;
+          assert.deepEqual(calls.setDockIcon, [lightPath]);
+
+          yield* Ref.set(darkModeRef, true);
+          yield* identity.syncDockIcon;
+          assert.deepEqual(calls.setDockIcon, [lightPath, darkPath]);
+
+          yield* Ref.set(styleRef, "light");
+          yield* identity.syncDockIcon;
+          assert.deepEqual(calls.setDockIcon, [lightPath, darkPath]);
+        }),
+        {
+          calls,
+          environment: { platform: "darwin", isPackaged: true },
+          pngIconPath: Option.some(darkPath),
+          lightPngIconPath: Option.some(lightPath),
+          styleRef,
+          shouldUseDarkColors: Ref.get(darkModeRef),
+        },
+      );
+    }),
+  );
 });

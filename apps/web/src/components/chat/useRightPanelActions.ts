@@ -24,6 +24,7 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { sideChatComposerFocusTarget } from "../../lib/sideChatPane";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
@@ -225,10 +226,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       // A thread with no composer, or one not known yet, takes focus as any other tab does.
       requestWorkspaceFocus(
         kind !== null && sideThreadComposer(kind) === "composer"
-          ? {
-              area: "panel",
-              selector: `[data-side-chat-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
-            }
+          ? sideChatComposerFocusTarget(surface.threadId)
           : { area: "panel" },
       );
     }

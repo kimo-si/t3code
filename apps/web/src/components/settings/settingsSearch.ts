@@ -402,6 +402,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "working-indicator",
+    title: msg("Working indicator"),
+    to: "/settings/appearance",
+    searchTerms: [msg("running loader spinner animation thread sidebar status working")],
+  },
+  {
     id: "math-rendering",
     title: msg("Render math"),
     to: "/settings/appearance",
@@ -418,6 +424,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
     targetId: "appearance-interface",
+  },
+  {
+    id: "mac-dock-icon",
+    title: msg("Dock logo"),
+    to: "/settings/appearance",
+    searchTerms: [msg("dock logo icon light dark black appearance macos")],
+    targetId: "appearance-interface",
+    desktopOnly: true,
+    macOnly: true,
   },
   {
     id: "interface-font",
@@ -955,6 +970,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "default-editor",
+    title: msg("Default editor"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "open file link command click cmd ctrl favorite preferred app ide cursor vscode zed kiro jetbrains",
+      ),
+      msg("custom application executable path"),
+    ],
+  },
+  {
+    id: "editor-format-rules",
+    title: msg("Open by file format"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "file format extension language python java markdown pdf document word excel office app program rule",
+      ),
+    ],
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",
@@ -1091,17 +1127,6 @@ export const SETTINGS_SEARCH_ITEMS = [
         "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
-  },
-  {
-    id: "usage-providers",
-    title: msg("Usage providers"),
-    to: "/settings/providers",
-    searchTerms: [
-      msg(
-        "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
-      ),
-    ],
-    providerSettingsOnly: true,
   },
   {
     id: "text-generators",

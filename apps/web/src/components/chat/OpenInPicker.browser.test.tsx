@@ -47,8 +47,11 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    usePreferredEditor: (available: readonly EditorId[]) => {
-      const [preferred, setPreferred] = actual.usePreferredEditor(available);
+    usePreferredEditor: (
+      available: readonly EditorId[],
+      options?: { readonly allowCustom?: boolean },
+    ) => {
+      const [preferred, setPreferred] = actual.usePreferredEditor(available, options);
       const recordPreferred: typeof setPreferred = (editor) => {
         state.setPreferred(editor);
         setPreferred(editor);
@@ -99,7 +102,11 @@ async function setup() {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      openInCwdIsFile = false,
+      fileManagerAction = "open" as FileManagerAction,
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -109,6 +116,7 @@ async function setup() {
           keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
+          openInCwdIsFile={openInCwdIsFile}
           fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
@@ -282,5 +290,171 @@ describe("open in editor announcement", () => {
     expect(await spoken()).toBe("");
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
+  });
+});
+
+describe("custom application", () => {
+  it("opens and announces a configured custom application in local-exec mode", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click, pressOpenFavorite } = fixture;
+    state.allowed.add(selected);
+    window.localStorage.setItem(
+      "t3code:custom-editor-path",
+      JSON.stringify("/Applications/Windsurf.app"),
+    );
+    window.localStorage.setItem("t3code:last-editor", JSON.stringify("vscode"));
+    await renderPicker(["vscode"], true);
+
+    await click(byLabel("Choose editor"));
+    await vi.waitFor(() =>
+      expect(menuItems().map((item) => item.textContent)).toContain("Windsurf"),
+    );
+    await click(menuItems().find((item) => item.textContent === "Windsurf")!);
+    expect(state.setPreferred).toHaveBeenCalledWith("custom");
+
+    await renderPicker(["vscode"], true);
+    expect(byLabel("Open in Windsurf").textContent).toContain("Open in Windsurf");
+    await click(byLabel("Open in Windsurf"));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId: selected,
+      input: {
+        cwd: "/work/project",
+        editor: "custom",
+        customAppPath: "/Applications/Windsurf.app",
+      },
+    });
+
+    using _timers = fakeTimers();
+    const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
+    for (const region of regions()) region.textContent = "";
+    await pressOpenFavorite();
+    await act(async () => vi.advanceTimersByTime(250));
+    expect(
+      regions()
+        .map((region) => region.textContent)
+        .join(""),
+    ).toBe("Opened in Windsurf");
+  });
+
+  it("picks a custom application through desktopBridge.pickApplication and hides custom apps remotely", async () => {
+    const previousBridge = window.desktopBridge;
+    const pickApplication = vi.fn(async () => "/Applications/Zed Preview.app");
+    window.desktopBridge = {
+      ...(previousBridge ?? ({} as NonNullable<typeof window.desktopBridge>)),
+      pickApplication,
+    };
+    try {
+      await using fixture = await setup();
+      const { renderPicker, byLabel, menuItems, click } = fixture;
+      state.allowed.add(selected);
+      await renderPicker(["vscode"], true);
+
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().map((item) => item.textContent)).toEqual([
+          "VS CodeCtrl+O",
+          "Choose application…",
+        ]),
+      );
+      await click(menuItems().find((item) => item.textContent === "Choose application…")!);
+      await vi.waitFor(() => {
+        expect(pickApplication).toHaveBeenCalledWith(undefined);
+        expect(window.localStorage.getItem("t3code:custom-editor-path")).toBe(
+          JSON.stringify("/Applications/Zed Preview.app"),
+        );
+      });
+      expect(state.setPreferred).toHaveBeenCalledWith("custom");
+
+      state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+      await renderPicker(["vscode"], true);
+      await click(byLabel("Choose editor"));
+      await vi.waitFor(() =>
+        expect(menuItems().map((item) => item.textContent)).not.toContain("Zed Preview"),
+      );
+      expect(menuItems().map((item) => item.textContent)).not.toContain("Choose application…");
+    } finally {
+      if (previousBridge) {
+        window.desktopBridge = previousBridge;
+      } else {
+        delete window.desktopBridge;
+      }
+    }
+  });
+
+  it("uses matching file format rules for file targets without overwriting global default or revealing", async () => {
+    await using fixture = await setup();
+    window.localStorage.setItem("t3code:last-editor", JSON.stringify("vscode"));
+    window.localStorage.setItem(
+      "t3code:editor-format-rules",
+      JSON.stringify([
+        {
+          id: "preset:pdf",
+          category: "document",
+          presetId: "pdf",
+          extensions: ["pdf"],
+          editor: "file-manager",
+        },
+        {
+          id: "preset:markdown",
+          category: "document",
+          presetId: "markdown",
+          extensions: ["md"],
+          editor: "custom",
+          customAppPath: "/Applications/Typora.app",
+        },
+      ]),
+    );
+    const { renderPicker, byLabel, click } = fixture;
+    state.allowed.add(selected);
+
+    await renderPicker(["vscode", "file-manager"], false, {
+      openInCwd: "/work/project/docs/report.pdf",
+      openInCwdIsFile: true,
+      fileManagerAction: "reveal",
+    });
+    const pdfButton = byLabel("Open with system default");
+    expect(pdfButton.disabled).toBe(false);
+    await click(pdfButton);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: {
+        cwd: "/work/project/docs/report.pdf",
+        editor: "file-manager",
+      },
+    });
+    expect(state.setPreferred).not.toHaveBeenCalled();
+
+    state.run.mockClear();
+    await renderPicker(["vscode", "file-manager"], false, {
+      openInCwd: "/work/project/README.md",
+      openInCwdIsFile: true,
+      fileManagerAction: "reveal",
+    });
+    const mdButton = byLabel("Open in Typora");
+    await click(mdButton);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: {
+        cwd: "/work/project/README.md",
+        editor: "custom",
+        customAppPath: "/Applications/Typora.app",
+      },
+    });
+    expect(state.setPreferred).not.toHaveBeenCalled();
+
+    // Folder mode ignores file format rules and uses the global preferred editor.
+    state.run.mockClear();
+    await renderPicker(["vscode", "file-manager"], false, {
+      openInCwd: "/work/project/folder.md",
+      openInCwdIsFile: false,
+    });
+    await click(byLabel("Open file in preferred editor"));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: {
+        cwd: "/work/project/folder.md",
+        editor: "vscode",
+      },
+    });
   });
 });

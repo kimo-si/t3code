@@ -39,6 +39,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
+  pickApplication,
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
@@ -450,6 +451,153 @@ describe("pickProjectFavicon", () => {
     Effect.gen(function* () {
       const pickFiles = vi.fn(() => Effect.succeed(["/pictures/icon.png"]));
       const result = yield* pickProjectFavicon.handler("/project").pipe(
+        Effect.provide(
+          pickerLayer(pickFiles, {
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: false,
+          }),
+        ),
+      );
+
+      assert.strictEqual(result, null);
+      assert.strictEqual(pickFiles.mock.calls.length, 0);
+    }),
+  );
+});
+
+describe("pickApplication", () => {
+  const pickerLayer = (
+    pickFiles: () => Effect.Effect<Array<string>>,
+    settings?: DesktopAppSettings.DesktopSettings,
+  ) =>
+    Layer.mergeAll(
+      Layer.mock(ElectronDialog.ElectronDialog)({ pickFiles }),
+      Layer.mock(ElectronWindow.ElectronWindow)({
+        focusedMainOrFirst: Effect.succeedNone,
+      }),
+      DesktopAppSettings.layerTest(settings),
+    );
+
+  it.effect(
+    "uses /Applications and .app filter on macOS, deriving parent folder from initialPath",
+    () =>
+      Effect.gen(function* () {
+        const pickFiles = vi.fn(() => Effect.succeed(["/Applications/Windsurf.app"]));
+        const defaultResult = yield* pickApplication
+          .handler(undefined)
+          .pipe(
+            Effect.provide(pickerLayer(pickFiles)),
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, "/Users/me"),
+          );
+        const existingResult = yield* pickApplication
+          .handler("/Applications/Windsurf.app")
+          .pipe(
+            Effect.provide(pickerLayer(pickFiles)),
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, "/Users/me"),
+          );
+        const homeResult = yield* pickApplication
+          .handler("~/Applications/Custom.app/")
+          .pipe(
+            Effect.provide(pickerLayer(pickFiles)),
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, "/Users/me"),
+          );
+
+        assert.strictEqual(defaultResult, "/Applications/Windsurf.app");
+        assert.strictEqual(existingResult, "/Applications/Windsurf.app");
+        assert.strictEqual(homeResult, "/Applications/Windsurf.app");
+        assert.deepEqual(pickFiles.mock.calls, [
+          [
+            {
+              owner: Option.none(),
+              defaultPath: Option.some("/Applications"),
+              multiple: false,
+              filters: [{ name: "Applications", extensions: ["app"] }],
+            },
+          ],
+          [
+            {
+              owner: Option.none(),
+              defaultPath: Option.some("/Applications"),
+              multiple: false,
+              filters: [{ name: "Applications", extensions: ["app"] }],
+            },
+          ],
+          [
+            {
+              owner: Option.none(),
+              defaultPath: Option.some("/Users/me/Applications"),
+              multiple: false,
+              filters: [{ name: "Applications", extensions: ["app"] }],
+            },
+          ],
+        ]);
+      }),
+  );
+
+  it.effect("uses ProgramFiles and executable filters on Windows", () =>
+    Effect.gen(function* () {
+      const pickFiles = vi.fn(() =>
+        Effect.succeed([String.raw`C:\Program Files\Sublime\subl.exe`]),
+      );
+      const result = yield* pickApplication.handler(undefined).pipe(
+        Effect.provide(pickerLayer(pickFiles)),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, {
+          ProgramFiles: String.raw`C:\Program Files`,
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, String.raw`C:\Users\me`),
+      );
+
+      assert.strictEqual(result, String.raw`C:\Program Files\Sublime\subl.exe`);
+      assert.deepEqual(pickFiles.mock.calls, [
+        [
+          {
+            owner: Option.none(),
+            defaultPath: Option.some(String.raw`C:\Program Files`),
+            multiple: false,
+            filters: [{ name: "Applications", extensions: ["exe", "cmd", "bat"] }],
+          },
+        ],
+      ]);
+    }),
+  );
+
+  it.effect("uses /usr/bin and empty filters on Linux", () =>
+    Effect.gen(function* () {
+      const pickFiles = vi.fn(() => Effect.succeed(["/usr/bin/subl"]));
+      const result = yield* pickApplication
+        .handler(undefined)
+        .pipe(
+          Effect.provide(pickerLayer(pickFiles)),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
+        );
+
+      assert.strictEqual(result, "/usr/bin/subl");
+      assert.deepEqual(pickFiles.mock.calls, [
+        [
+          {
+            owner: Option.none(),
+            defaultPath: Option.some("/usr/bin"),
+            multiple: false,
+            filters: [],
+          },
+        ],
+      ]);
+    }),
+  );
+
+  it.effect("does not open an application picker while the local environment is off", () =>
+    Effect.gen(function* () {
+      const pickFiles = vi.fn(() => Effect.succeed(["/Applications/Windsurf.app"]));
+      const result = yield* pickApplication.handler(undefined).pipe(
         Effect.provide(
           pickerLayer(pickFiles, {
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,

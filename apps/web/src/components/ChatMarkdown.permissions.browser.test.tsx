@@ -12,10 +12,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import type { FileFormatEditorRule } from "../editorFormatRules";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  formatRules: [] as readonly FileFormatEditorRule[],
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -85,8 +87,12 @@ vi.mock(import("../remoteOpen"), async (original) => ({
 }));
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
-  useLocalStorage: (() => ["vscode", vi.fn()]) as never,
-  getLocalStorageItem: (() => "vscode") as never,
+  useLocalStorage: ((key: string) =>
+    key === "t3code:editor-format-rules"
+      ? [state.formatRules, vi.fn()]
+      : ["vscode", vi.fn()]) as never,
+  getLocalStorageItem: ((key: string) =>
+    key === "t3code:editor-format-rules" ? state.formatRules : "vscode") as never,
 }));
 vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
@@ -122,15 +128,16 @@ const linkedPullRequest: ThreadPullRequestLink = {
   stack: null,
 };
 const serverConfig = {
-  availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
+  availableEditors: ["vscode", "pycharm", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
-  shellRevealInFileManagerKind: "xdg-open",
-  environment: { platform: { os: "linux" }, capabilities: {} },
+  shellRevealInFileManagerKind: "finder",
+  environment: { platform: { os: "darwin" }, capabilities: {} },
 };
 
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.formatRules = [];
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -197,6 +204,29 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("opens local HTML in Chrome on Command-click and omits the editor item from its context menu", async () => {
+  using _setup = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await using screen = await renderMarkdown("[Report](docs/report.html)");
+
+  await act(async () => screen.anchor().click());
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/report.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  await screen.openContextMenu();
+  expect(offeredActions()).toEqual(["reveal", "copy-relative", "copy-full"]);
+
+  await act(async () =>
+    screen.anchor().dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })),
+  );
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: "/work/docs/report.html", editor: "file-manager", browser: "chrome" },
+    }),
+  );
 });
 
 it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
@@ -339,4 +369,63 @@ it("opens an editor link over the desktop bridge on a click and on a middle-clic
     expect(state.openExternal).toHaveBeenLastCalledWith(href);
   }
   expect(state.openExternal).toHaveBeenCalledTimes(2);
+});
+
+it("uses configured format rules for file links and lets explicit html rules override Chrome", async () => {
+  using _setup = setup();
+  state.formatRules = [
+    {
+      id: "preset:python",
+      category: "code",
+      presetId: "python",
+      extensions: ["py"],
+      editor: "pycharm",
+    },
+    {
+      id: "preset:html",
+      category: "document",
+      presetId: "html",
+      extensions: ["html"],
+      editor: "vscode",
+    },
+  ];
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await using screen = await renderMarkdown(
+    "[Script](src/app.py:4) and [Report](docs/report.html)",
+  );
+  const anchors = [...screen.container.querySelectorAll("a")];
+  const pyAnchor = anchors[0]!;
+  const htmlAnchor = anchors[1]!;
+
+  const offeredLabels = () =>
+    (state.choose.mock.lastCall![0] as readonly { label: string }[]).map((item) => item.label);
+
+  await userEvent.click(pyAnchor, { button: "right" });
+  await vi.waitFor(() => expect(state.choose).toHaveBeenCalled());
+  expect(offeredLabels()).toContain("Open in PyCharm");
+
+  await act(async () =>
+    pyAnchor.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })),
+  );
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenLastCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: "/work/src/app.py:4", editor: "pycharm", projectRoot: "/work" },
+    }),
+  );
+
+  state.choose.mockClear();
+  await userEvent.click(htmlAnchor, { button: "right" });
+  await vi.waitFor(() => expect(state.choose).toHaveBeenCalled());
+  expect(offeredLabels()).toContain("Open in VS Code");
+
+  await act(async () =>
+    htmlAnchor.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })),
+  );
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenLastCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: "/work/docs/report.html", editor: "vscode", projectRoot: "/work" },
+    }),
+  );
 });

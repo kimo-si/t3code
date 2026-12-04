@@ -7,6 +7,7 @@ import type {
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   SideThreadOpenTarget,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
@@ -15,11 +16,66 @@ import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelHostRef,
+  type ThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import type { WorkspaceFocusTarget } from "./workspaceFocus";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
+}
+
+export function sideChatComposerFocusTarget(threadId: ThreadId): WorkspaceFocusTarget {
+  return {
+    area: "panel",
+    selector: `[data-side-chat-pane="${CSS.escape(threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+  };
+}
+
+function isLiveSideChatSurface(
+  parentRef: ScopedThreadRef,
+  surface: ThreadRightPanelState["surfaces"][number] | undefined,
+  readThread: (ref: ScopedThreadRef) => {
+    readonly deletedAt: OrchestrationV2ThreadShell["deletedAt"] | string;
+    readonly lineage: OrchestrationV2ThreadShell["lineage"];
+  } | null,
+): surface is Extract<ThreadRightPanelState["surfaces"][number], { kind: "thread" }> {
+  if (surface?.kind !== "thread") return false;
+  const shell = readThread(scopeThreadRef(parentRef.environmentId, surface.threadId));
+  return (
+    shell !== null &&
+    shell.deletedAt == null &&
+    shell.lineage.sideChat === true &&
+    shell.lineage.parentThreadId === parentRef.threadId
+  );
+}
+
+/**
+ * Finds an open side chat of `parentRef` to reuse when quoting text: prefers the active surface
+ * (including when a sheet was dismissed while selecting), or any open side-chat tab when visible.
+ */
+export function findOpenSideChatThreadId(input: {
+  readonly parentRef: ScopedThreadRef;
+  readonly panelState: ThreadRightPanelState;
+  readonly readThread: (ref: ScopedThreadRef) => {
+    readonly deletedAt: OrchestrationV2ThreadShell["deletedAt"] | string;
+    readonly lineage: OrchestrationV2ThreadShell["lineage"];
+  } | null;
+}): ThreadId | null {
+  const active = input.panelState.surfaces.find(
+    (surface) => surface.id === input.panelState.activeSurfaceId,
+  );
+  if (isLiveSideChatSurface(input.parentRef, active, input.readThread)) {
+    return active.threadId;
+  }
+  if (!input.panelState.isOpen) return null;
+  const open = input.panelState.surfaces.findLast((surface) =>
+    isLiveSideChatSurface(input.parentRef, surface, input.readThread),
+  );
+  return open?.threadId ?? null;
 }
 
 /**

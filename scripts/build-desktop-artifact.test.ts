@@ -39,6 +39,7 @@ import {
   packWindowsServerAsar,
   preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
+  resolveDesktopBuildIconAssets,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -2011,4 +2012,15 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
     assert.equal(yield* fs.readLink(path.join(output, app, "Current")), "New.plist");
     assert.equal(yield* fs.readFileString(path.join(output, app, "Current")), "rebuilt-app");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("includes the light macOS Dock icon asset for beta and nightly builds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const betaAssets = resolveDesktopBuildIconAssets("0.1.12");
+    const nightlyAssets = resolveDesktopBuildIconAssets("0.1.12-nightly.20260929.1");
+    assert.equal(betaAssets.macLightIconPng, "assets/prod/light-macos-1024.png");
+    assert.equal(nightlyAssets.macLightIconPng, "assets/prod/light-macos-1024.png");
+    assert.isTrue(yield* fs.exists(betaAssets.macLightIconPng));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

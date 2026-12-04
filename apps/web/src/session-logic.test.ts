@@ -1312,6 +1312,42 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
   });
 
+  it("hides Codex MCP initialization disconnects while keeping actionable notices", () => {
+    const failure = {
+      ...base,
+      id: TurnItemId.make("mcp-disconnect"),
+      type: "system_notice",
+      nativeItemRef: {
+        driver: "codex",
+        nativeId: "mcp-startup-failed:turn:example_mcp",
+        strength: "weak",
+      },
+      message:
+        "MCP client for `example_mcp` failed to start: handshaking with MCP server failed: connection closed: initialize response",
+    } satisfies OrchestrationV2TurnItem;
+    const signIn = {
+      ...failure,
+      id: TurnItemId.make("mcp-sign-in"),
+      mcpSignIn: { server: "example_mcp" },
+    };
+    const timeout = {
+      ...failure,
+      id: TurnItemId.make("mcp-timeout"),
+      message: "MCP server example_mcp timed out during startup",
+    };
+    const otherNotice = {
+      ...failure,
+      id: TurnItemId.make("other-notice"),
+      nativeItemRef: null,
+    };
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [visible(failure), visible(signIn), visible(timeout), visible(otherNotice)],
+      optimisticMessages: [],
+    });
+
+    expect(entries.map((entry) => entry.id)).toEqual([signIn.id, timeout.id, otherNotice.id]);
+  });
+
   it.each([
     { outputIndicatesFailure: true },
     { exitCode: 2 },

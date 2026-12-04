@@ -1,7 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
-  EDITORS,
+  CUSTOM_EDITOR_ID,
   type ContextMenuItem,
   type EditorId,
   type EnvironmentId,
@@ -14,7 +14,15 @@ import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
+import { editorLabelForPlatform, openInEditorMenuLabel } from "./editorLabels";
 import { useEditorMenuIcons } from "./editorMenuIcons";
+import {
+  includeCustomEditor,
+  resolveFormatEditorForPath,
+  useCustomEditorPath,
+  useFileFormatEditorRules,
+  type ResolvedFormatEditor,
+} from "./editorPreferences";
 import { readLocalApi } from "./localApi";
 import {
   openRemoteEditorUrl,
@@ -63,8 +71,6 @@ export function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget
   return resolvePathLinkTarget(workspaceFilePath, target.workspaceRoot);
 }
 
-const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
-
 export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
@@ -74,12 +80,25 @@ export interface FileContextMenuCapabilities {
 function buildFileContextMenuItems(input: {
   readonly hasAbsolutePath: boolean;
   readonly capabilities: FileContextMenuCapabilities;
+  readonly matchedFormatEditor: ResolvedFormatEditor | null;
   readonly editorIcons: ReadonlyMap<EditorId, string>;
+  readonly customEditorPath: string | null;
   readonly resolve: MessageResolver;
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
   if (!input.hasAbsolutePath) return [];
   const items: ContextMenuItem<FileContextMenuAction>[] = [];
-  if (input.capabilities.canOpenDefault) {
+  if (input.matchedFormatEditor !== null) {
+    items.push({
+      id: "open",
+      label: openInEditorMenuLabel(
+        input.matchedFormatEditor.editor,
+        input.resolve,
+        input.matchedFormatEditor.customAppPath,
+        { isFileFormatRule: true },
+      ),
+      icon: "pencil",
+    });
+  } else if (input.capabilities.canOpenDefault) {
     items.push({
       id: "open",
       label: input.resolve(msg("Open", { $context: "verb, opens a file" })),
@@ -102,7 +121,12 @@ function buildFileContextMenuItems(input: {
         const iconImage = input.editorIcons.get(editorId);
         return {
           id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+          label: editorLabelForPlatform(
+            editorId,
+            navigator.platform,
+            input.resolve,
+            input.customEditorPath,
+          ),
           ...(iconImage === undefined ? {} : { iconImage }),
         };
       }),
@@ -115,6 +139,8 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
+  const [customEditorPath] = useCustomEditorPath();
+  const [formatEditorRules] = useFileFormatEditorRules();
 
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
@@ -125,7 +151,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const availableEditors = isLocalExec
-    ? (serverConfig?.availableEditors ?? [])
+    ? includeCustomEditor(serverConfig?.availableEditors ?? [], customEditorPath)
     : mode === "remote-links"
       ? remoteCapableEditors
       : [];
@@ -144,10 +170,20 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
 
-  const editorFailureTitle = (editor: EditorId) =>
+  const matchTargetFormat = (target: FileContextMenuTarget): ResolvedFormatEditor | null =>
+    target.isDirectory === true
+      ? null
+      : resolveFormatEditorForPath(target.filePath, availableEditors, formatEditorRules, {
+          allowCustom: isLocalExec,
+        });
+
+  const editorFailureTitle = (
+    editor: EditorId,
+    appPath: string | null | undefined = customEditorPath,
+  ) =>
     resolve(
       msg("Could not open in {editor}", {
-        editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor,
+        editor: editorLabelForPlatform(editor, navigator.platform, resolve, appPath),
       }),
     );
 
@@ -159,13 +195,18 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (absolutePath === null || environmentId === null) return;
 
     const reveal = action === "reveal-in-folder";
-    const editor =
-      action === "open" || reveal
-        ? ("file-manager" as const)
+    const matchedFormat = action === "open" ? matchTargetFormat(target) : null;
+    const editor = reveal
+      ? ("file-manager" as const)
+      : action === "open"
+        ? (matchedFormat?.editor ?? ("file-manager" as const))
         : (action.slice("editor:".length) as EditorId);
-    if (action === "open" && !capabilities.canOpenDefault) return;
+    if (action === "open" && matchedFormat === null && !capabilities.canOpenDefault) return;
     if (reveal && capabilities.revealLabel === undefined) return;
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
+    const resolvedCustomAppPath =
+      action === "open" && matchedFormat !== null ? matchedFormat.customAppPath : customEditorPath;
+    if (editor === CUSTOM_EDITOR_ID && !resolvedCustomAppPath) return;
 
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
@@ -177,7 +218,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       if (url !== undefined && (await openRemoteEditorUrl(url))) return;
       toastManager.add({
         type: "error",
-        title: editorFailureTitle(editor),
+        title: editorFailureTitle(editor, resolvedCustomAppPath),
         description: absolutePath,
       });
       return;
@@ -185,17 +226,24 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
 
     const result = await openInEditor({
       environmentId,
-      input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },
+      input: {
+        cwd: absolutePath,
+        editor,
+        ...(editor === CUSTOM_EDITOR_ID && resolvedCustomAppPath
+          ? { customAppPath: resolvedCustomAppPath }
+          : {}),
+        ...(reveal ? { reveal: true } : {}),
+      },
     });
     if (result._tag !== "Failure") return;
     toastManager.add({
       type: "error",
       title:
-        action === "open"
+        action === "open" && matchedFormat === null
           ? resolve(msg("Could not open file"))
           : reveal
             ? resolve(msg("Unable to reveal file"))
-            : editorFailureTitle(editor),
+            : editorFailureTitle(editor, resolvedCustomAppPath),
       description: absolutePath,
     });
   };
@@ -209,7 +257,9 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     const items = buildFileContextMenuItems({
       hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
       capabilities,
+      matchedFormatEditor: matchTargetFormat(target),
       editorIcons,
+      customEditorPath,
       resolve,
     });
     if (items.length === 0 || api === undefined) return;
@@ -223,7 +273,9 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       buildFileContextMenuItems({
         hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
         capabilities,
+        matchedFormatEditor: matchTargetFormat(target),
         editorIcons,
+        customEditorPath,
         resolve,
       }),
     capabilities,

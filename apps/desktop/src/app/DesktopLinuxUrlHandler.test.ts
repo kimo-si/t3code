@@ -91,6 +91,10 @@ const layerHandler = (
             ico: Option.none(),
             icns: Option.none(),
           }),
+          macDockIconPaths: Effect.succeed({
+            dark: Option.fromUndefinedOr(input.iconSource),
+            light: Option.none(),
+          }),
           resolveResourcePath: () => Effect.succeedNone,
         }),
         FileSystem.layerNoop({
@@ -519,6 +523,10 @@ const registerWithRealFileSystem = (run: ThemeIconRun) =>
                     png: Option.none(),
                     ico: Option.none(),
                     icns: Option.none(),
+                  }),
+                  macDockIconPaths: Effect.succeed({
+                    dark: Option.none(),
+                    light: Option.none(),
                   }),
                   resolveResourcePath: (fileName: string) =>
                     Effect.succeed(

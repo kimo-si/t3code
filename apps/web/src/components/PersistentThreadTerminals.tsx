@@ -202,10 +202,12 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     <div
       className={cn(
         "grid shrink-0 overflow-clip",
-        active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
+        active ? (visible ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0") : "hidden",
         active &&
-          "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
+          "[[data-panel-animations=true]_&]:transition-[grid-template-rows,opacity] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-drawer",
+        active &&
+          visible &&
+          "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]! [[data-panel-animations=true]_&]:starting:opacity-0!",
       )}
     >
       <div className="min-h-0 overflow-clip">

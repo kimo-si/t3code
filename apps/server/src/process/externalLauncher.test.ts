@@ -66,6 +66,7 @@ const layerTest = (input: {
   readonly onUnref?: () => void;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
   readonly existingPaths?: ReadonlyArray<string>;
+  readonly missingPaths?: ReadonlyArray<string>;
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -99,9 +100,11 @@ const layerTest = (input: {
             Effect.map(FileSystem.FileSystem, (fileSystem) => ({
               ...fileSystem,
               exists: (path: string) =>
-                input.existingPaths?.includes(path)
-                  ? Effect.succeed(true)
-                  : fileSystem.exists(path),
+                input.missingPaths?.includes(path)
+                  ? Effect.succeed(false)
+                  : input.existingPaths?.includes(path)
+                    ? Effect.succeed(true)
+                    : fileSystem.exists(path),
             })),
           ).pipe(Layer.provide(NodeServices.layer)),
         ),
@@ -1600,4 +1603,302 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
       ),
     );
   }),
+);
+
+it.effect.skipIf(windowsHost)(
+  "opens HTML targets in Google Chrome on macOS when installed and falls back or errors when missing",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-chrome-" });
+      const openPath = path.join(binDir, "open");
+      yield* fileSystem.writeFileString(openPath, "#!/bin/sh\n");
+      yield* fileSystem.chmod(openPath, 0o755);
+      const htmlPath = path.join(binDir, "report.html");
+      yield* fileSystem.writeFileString(htmlPath, "<h1>Report</h1>");
+
+      const chromeSpawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({
+          editor: "file-manager",
+          cwd: htmlPath,
+          browser: "chrome",
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "darwin",
+            env: { PATH: binDir },
+            existingPaths: ["/Applications/Google Chrome.app"],
+            onSpawn: (command) => chromeSpawned.push(command),
+          }),
+        ),
+      );
+      assert.deepEqual(
+        chromeSpawned.map((command) => [command.command, ...command.args]),
+        [["open", "-b", "com.google.Chrome", htmlPath]],
+      );
+
+      const fallbackSpawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({
+          editor: "file-manager",
+          cwd: htmlPath,
+          browser: "chrome",
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "darwin",
+            env: { PATH: binDir },
+            missingPaths: [
+              "/Applications/Google Chrome.app",
+              "/Users/server/Applications/Google Chrome.app",
+            ],
+            onSpawn: (command) => fallbackSpawned.push(command),
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+      );
+      assert.deepEqual(
+        fallbackSpawned.map((command) => [command.command, ...command.args]),
+        [["open", htmlPath]],
+      );
+
+      const missingHtml = path.join(binDir, "missing.html");
+      const missingExit = yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        return yield* launcher
+          .launchEditor({ editor: "file-manager", cwd: missingHtml, browser: "chrome" })
+          .pipe(Effect.exit);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "darwin",
+            env: { PATH: binDir },
+            existingPaths: ["/Applications/Google Chrome.app"],
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(missingExit));
+      if (Exit.isFailure(missingExit)) {
+        assert.instanceOf(
+          Cause.squash(missingExit.cause),
+          ExternalLauncher.ExternalLauncherRevealTargetMissingError,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("launches custom .app bundles on macOS and strips diagnostic line suffixes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-custom-darwin-" });
+    const openPath = path.join(binDir, "open");
+    yield* fileSystem.writeFileString(openPath, "#!/bin/sh\n");
+    yield* fileSystem.chmod(openPath, 0o755);
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({
+        editor: "custom",
+        customAppPath: "~/Applications/Windsurf.app/",
+        cwd: "~/project/src/index.ts:12:4",
+      });
+      yield* launcher.launchEditor({
+        editor: "custom",
+        customAppPath: "/Applications/Windsurf.app",
+        cwd: "/Users/server/project/build:2026",
+      });
+      yield* launcher.launchEditor({
+        editor: "custom",
+        customAppPath: "/Applications/Windsurf.app",
+        cwd: "/Users/server/project/exact:10",
+        position: { line: 3 },
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { PATH: binDir },
+          existingPaths: [
+            "/Users/server/Applications/Windsurf.app",
+            "/Applications/Windsurf.app",
+            "/Users/server/project/build:2026",
+          ],
+          missingPaths: ["/Users/server/project/src/index.ts:12:4"],
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+      Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => [command.command, ...command.args]),
+      [
+        [
+          "open",
+          "-a",
+          "/Users/server/Applications/Windsurf.app",
+          "/Users/server/project/src/index.ts",
+        ],
+        ["open", "-a", "/Applications/Windsurf.app", "/Users/server/project/build:2026"],
+        ["open", "-a", "/Applications/Windsurf.app", "/Users/server/project/exact:10"],
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("fails with command-not-found when a macOS custom .app bundle is missing", () =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher
+        .launchEditor({
+          editor: "custom",
+          customAppPath: "/Applications/Missing.app",
+          cwd: "/workspace/file.ts",
+        })
+        .pipe(Effect.exit);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          missingPaths: ["/Applications/Missing.app"],
+        }),
+      ),
+    );
+
+    assert.isTrue(Exit.isFailure(exit));
+    if (Exit.isFailure(exit)) {
+      const error = Cause.squash(exit.cause);
+      assert.instanceOf(error, ExternalLauncher.ExternalLauncherCommandNotFoundError);
+      assert.strictEqual(error.command, "/Applications/Missing.app");
+    }
+  }),
+);
+
+it.effect.each(["linux", "darwin", "win32"] as const)(
+  "launches direct custom executables on %s and expands home paths",
+  (platform) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-custom-exec-" });
+      const relativeExec =
+        platform === "win32" ? path.join("Apps", "editor.exe") : path.join("bin", "subl");
+      const fullExec = path.join(home, relativeExec);
+      yield* fileSystem.makeDirectory(path.dirname(fullExec), { recursive: true });
+      yield* fileSystem.writeFileString(fullExec, platform === "win32" ? "" : "#!/bin/sh\n");
+      if (platform !== "win32") {
+        yield* fileSystem.chmod(fullExec, 0o755);
+      }
+      const customAppPath = platform === "win32" ? "~/Apps/editor.exe" : "~/bin/subl";
+      const spawned: ChildProcess.StandardCommand[] = [];
+
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({
+          editor: "custom",
+          customAppPath,
+          cwd: "/workspace/file.ts:15",
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform,
+            env:
+              platform === "win32"
+                ? { PATHEXT: ".COM;.EXE;.BAT;.CMD" }
+                : platform === "linux"
+                  ? { DISPLAY: ":0" }
+                  : {},
+            missingPaths: ["/workspace/file.ts:15"],
+            onSpawn: (command) => spawned.push(command),
+          }),
+        ),
+        Effect.provideService(
+          HostProcess.Environment,
+          platform === "linux" ? { DISPLAY: ":0" } : {},
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [[fullExec, "/workspace/file.ts"]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rejects custom editor launches without customAppPath", () =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher
+        .launchEditor({
+          editor: "custom",
+          cwd: "/workspace/file.ts",
+        })
+        .pipe(Effect.exit);
+    }).pipe(Effect.provide(layerTest({ platform: "linux" })));
+
+    assert.isTrue(Exit.isFailure(exit));
+    if (Exit.isFailure(exit)) {
+      assert.instanceOf(
+        Cause.squash(exit.cause),
+        ExternalLauncher.ExternalLauncherUnsupportedEditorError,
+      );
+    }
+  }),
+);
+
+it.effect(
+  "strips missing diagnostic line suffixes for file-manager opens while keeping existing paths",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fm-open-" });
+      const openExec = path.join(binDir, "open");
+      yield* fileSystem.writeFileString(openExec, "#!/bin/sh\n");
+      yield* fileSystem.chmod(openExec, 0o755);
+
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({
+          editor: "file-manager",
+          cwd: "~/docs/notes.md:12:4",
+        });
+        yield* launcher.launchEditor({
+          editor: "file-manager",
+          cwd: "/Users/server/docs/build:2026",
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "darwin",
+            env: { PATH: binDir },
+            existingPaths: ["/Users/server/docs/build:2026"],
+            missingPaths: ["/Users/server/docs/notes.md:12:4"],
+            onSpawn: (command) => spawned.push(command),
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+      );
+
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [
+          ["open", "/Users/server/docs/notes.md"],
+          ["open", "/Users/server/docs/build:2026"],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

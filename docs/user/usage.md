@@ -112,9 +112,9 @@ setting removes it from `settings.json`.
 ## Track subscription limits
 
 **Usage → Limits** pools every subscription account it can see per provider, so with several Codex
-or Claude accounts across your enabled environments and hubs you read one number per window rather than a
-list. Each window card shows how much of the pool is left and a bar with one segment per account,
-kept in the same column across windows. Accounts are ordered by their next 5-hour refill, soonest
+or Claude accounts across your enabled environments you read one number per window. Each window
+card shows how much of the pool is left and a bar with one segment per account, kept in the same
+column across windows. Accounts are ordered by their next 5-hour refill, soonest
 first. For an account with no weekly quota left, this is when its session becomes usable again.
 The first available window is used when no account reports a 5-hour limit. A gap means the
 account does not report that window. When the provider reports reset times, the card also says
@@ -124,7 +124,7 @@ where it is signed in, and its reset time. On web, you can hover too. Codex acco
 reset credits show a ticket count and the **Use reset** action in the account details. On narrow
 screens, tap an account row below the bar to open its details.
 
-The same account signed in on more than one environment, or reported by a hub as well, counts once.
+The same account signed in on more than one environment counts once.
 Filter with the environment dropdown to see what a single machine has.
 
 When a Claude or Codex account has no overall weekly quota left, its pooled session contribution
@@ -153,58 +153,6 @@ Until then it shows no limits. Readings are not kept across a server restart.
 
 API-key accounts may not report subscription limits. This also applies to Claude connections
 using a proxy through `ANTHROPIC_AUTH_TOKEN`.
-
-## Connect a CLIProxyAPI hub
-
-To see pooled accounts, open **Settings → Providers → Usage providers → Add hub**. Choose the
-environment that will connect to the hub and enter its URL and management key.
-
-The hub's Codex accounts appear under **Usage → Limits**. To redeem a banked reset credit, select
-an account and choose **Use reset**.
-
-This connection supplies usage information; configure
-the provider separately to send agent requests through the hub. A thread uses the hub's limits and
-reset times only when its provider's endpoint has the same address as the hub, for example
-`http://127.0.0.1:8317` for both. Remove the hub from the same settings section when you no longer
-need it.
-
-## Connect an HTTP quota source
-
-In **Settings → Providers → Usage providers → Add HTTP source**, choose the environment that can
-reach your quota server and enter the full endpoint URL. If the endpoint requires authentication,
-supply a bearer token. The selected T3 environment sends a read-only GET with
-`Accept: application/json` and shows the result in **Usage → Limits**.
-
-Return JSON in this format, with stable IDs for accounts and their windows.
-
-```json
-{
-  "version": 1,
-  "accounts": [
-    {
-      "id": "primary",
-      "label": "My coding plan",
-      "providerInstanceId": "work-codex",
-      "windows": [
-        {
-          "id": "monthly",
-          "kind": "monthly",
-          "label": "Monthly budget",
-          "usedPercent": 35,
-          "resetsAt": "2026-12-01T00:00:00Z"
-        }
-      ]
-    }
-  ]
-}
-```
-
-Set `kind` to `session`, `weekly`, `monthly`, or `other`. Use a percentage from 0 to 100 and
-omit `resetsAt` when the reset time is unknown. Your quota server handles the upstream provider
-credentials and APIs. Set the optional `providerInstanceId` to the exact instance ID configured for that environment
-in **Settings → Providers**. The account’s quota windows then appear in the
-thread details usage card on web and desktop when that instance is selected. Accounts without
-a binding still appear in **Usage → Limits**.
 
 ## Subscription usage widget
 

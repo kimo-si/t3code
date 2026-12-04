@@ -3,7 +3,9 @@ import { useState } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
+  DEFAULT_MAC_DOCK_ICON_STYLE,
   DEFAULT_UNIFIED_SETTINGS,
+  MacDockIconStyle,
   type ChatWidth,
   type HtmlPreviewWidth,
   type EnvironmentIdentificationMode,
@@ -14,6 +16,7 @@ import {
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
   ThinkingSliderStyle,
+  WorkingIndicatorStyle,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -21,8 +24,10 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+import { isElectron } from "../../env";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { isMacPlatform } from "../../lib/utils";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -39,6 +44,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { THINKING_SLIDER_LABELS, ThinkingSliderPreview } from "../chat/ThinkingSlider";
+import { WorkingIndicatorOption, WorkingIndicatorPreview } from "../WorkingIndicator";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -46,6 +52,12 @@ const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, s
   "dev-artwork": msg("Dev artwork"),
   pill: msg("Version pill"),
   none: msg("None"),
+};
+
+const MAC_DOCK_ICON_STYLE_LABELS: Record<MacDockIconStyle, string> = {
+  dark: msg("Black (default)"),
+  light: msg("Light"),
+  system: msg("Follow appearance"),
 };
 
 // The default "artwork" follows the running channel, so it is labeled as that channel's art,
@@ -393,6 +405,55 @@ export function AppearanceSettingsPanel() {
           </div>
         </SettingsRow>
         <SettingsRow
+          {...searchableSetting("working-indicator")}
+          description={gt(
+            "Choose the indicator shown in the conversation while a thread is running.",
+          )}
+          resetAction={
+            settings.workingIndicatorStyle !== DEFAULT_UNIFIED_SETTINGS.workingIndicatorStyle ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset working indicator to default")}
+                onClick={() =>
+                  updateSettings({
+                    workingIndicatorStyle: DEFAULT_UNIFIED_SETTINGS.workingIndicatorStyle,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-52">
+              <Select<WorkingIndicatorStyle>
+                value={settings.workingIndicatorStyle}
+                onValueChange={(value) => {
+                  if (value !== null) updateSettings({ workingIndicatorStyle: value });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt("Working indicator")}
+                >
+                  <SelectValue>
+                    <WorkingIndicatorOption style={settings.workingIndicatorStyle} />
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {WorkingIndicatorStyle.literals.map((style) => (
+                    <SelectItem key={style} value={style}>
+                      <WorkingIndicatorOption style={style} />
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        >
+          <div className="pt-2 pb-2">
+            <WorkingIndicatorPreview style={settings.workingIndicatorStyle} />
+          </div>
+        </SettingsRow>
+        <SettingsRow
           {...searchableSetting("math-rendering")}
           description={gt(
             "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
@@ -419,6 +480,48 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        {isElectron && isMacPlatform(navigator.platform) ? (
+          <SettingsRow
+            {...searchableSetting("mac-dock-icon")}
+            description={gt(
+              "Choose the macOS Dock logo style. Black is the default; Light is adapted for light Dock backgrounds.",
+            )}
+            resetAction={
+              settings.macDockIconStyle !== DEFAULT_MAC_DOCK_ICON_STYLE ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset Dock logo style to default")}
+                  onClick={() =>
+                    updateSettings({
+                      macDockIconStyle: DEFAULT_MAC_DOCK_ICON_STYLE,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Select
+                value={settings.macDockIconStyle}
+                onValueChange={(value) => {
+                  const next = MacDockIconStyle.literals.find((style) => style === value);
+                  if (next) updateSettings({ macDockIconStyle: next });
+                }}
+              >
+                <SelectTrigger size="sm" className="min-w-40" aria-label={gt("Dock logo")}>
+                  <SelectValue>
+                    {m(MAC_DOCK_ICON_STYLE_LABELS[settings.macDockIconStyle])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {MacDockIconStyle.literals.map((style) => (
+                    <SelectItem hideIndicator key={style} value={style}>
+                      {m(MAC_DOCK_ICON_STYLE_LABELS[style])}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ) : null}
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,

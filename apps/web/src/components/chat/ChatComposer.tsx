@@ -3096,6 +3096,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return setContextInsertionHandler(composerDraftTarget, insertContextReferencesAtCaretStable);
   }, [composerDraftTarget, insertContextReferencesAtCaretStable, setContextInsertionHandler]);
 
+  const appendPromptTextAtEnd = (
+    text: string,
+    options?: { readonly ensureLeadingBoundary?: boolean },
+  ): boolean => {
+    if (pendingUserInputs.length > 0) return false;
+    return insertComposerTextAtEnd(text, options);
+  };
+  const appendPromptTextAtEndStable = useStableCallback(appendPromptTextAtEnd);
+  const setPromptEndInsertionHandler = useComposerDraftStore(
+    (store) => store.setPromptEndInsertionHandler,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer's prompt-end insertion handler in the draft store for the current target
+  useEffect(() => {
+    return setPromptEndInsertionHandler(composerDraftTarget, appendPromptTextAtEndStable);
+  }, [appendPromptTextAtEndStable, composerDraftTarget, setPromptEndInsertionHandler]);
+
   // Capture drops before the editor; mention handlers own native propagation and moves.
   const composerMentionDragHandlers = makeComposerMentionDragHandlers({
     insertMentionAtEnd: (text) =>

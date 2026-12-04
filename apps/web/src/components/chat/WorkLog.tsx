@@ -27,8 +27,8 @@ export function WorkLogBlock({
         continues || layout === "group-header"
           ? "pb-0"
           : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
+            ? "pb-3"
+            : "pb-2.5"
       }
     >
       {children}
@@ -39,7 +39,9 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex min-w-0 flex-col">{children}</div>
+      <div className="ms-3 mt-1.5 flex min-w-0 flex-col border-s border-border ps-3">
+        {children}
+      </div>
     </GroupedRows>
   );
 }
@@ -61,22 +63,22 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
     <div
       {...lineProps}
       className={cn(
-        "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
+        "flex min-h-6 min-w-0 gap-1.5 text-sm leading-6 select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
         lineProps.role === "button" && focusRingClassName,
       )}
     >
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
         {icon ? (
-          <span className="relative w-6 shrink-0 leading-0">
-            <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
+          <span className="relative w-5 shrink-0 leading-0">
+            <span className="inline-block size-5 overflow-hidden align-[calc(0.5cap_-_0.625rem)]">
               <span className="flex size-full items-center justify-center">{icon}</span>
             </span>
           </span>
         ) : null}
         <div
           className={cn(
-            "min-w-0 flex-1 text-secondary-label",
+            "min-w-0 flex-1 text-secondary-label dark:text-foreground/70",
             !wrapLabel && "truncate [&_*]:whitespace-nowrap",
           )}
         >
@@ -92,7 +94,7 @@ function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
     "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
-    grouped ? "py-0" : "py-0.5",
+    grouped ? "py-1" : "py-0.5",
     interactive && "cursor-pointer",
     focusable && focusRingClassName,
   );
@@ -178,7 +180,7 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-6.5 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
           : kind === "panel"
             ? "mt-0.5 mb-1.5 pb-2"
             : "mt-1",

@@ -39,6 +39,8 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { DefaultEditorSettingsRow } from "./DefaultEditorSettingsRow";
+import { EditorFormatRulesSettingsRow } from "./EditorFormatRulesSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
   canCheckForUpdate,
@@ -518,6 +520,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.thinkingSliderStyle !== DEFAULT_UNIFIED_SETTINGS.thinkingSliderStyle
       ? [gt("Thinking slider style")]
       : []),
+    ...(settings.workingIndicatorStyle !== DEFAULT_UNIFIED_SETTINGS.workingIndicatorStyle
+      ? [gt("Working indicator")]
+      : []),
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt("Render math")]
       : []),
@@ -527,6 +532,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.environmentIdentificationMode !==
     DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
       ? [gt("Environment identification")]
+      : []),
+    ...(isElectron &&
+    isMacPlatform(navigator.platform) &&
+    settings.macDockIconStyle !== DEFAULT_UNIFIED_SETTINGS.macDockIconStyle
+      ? [gt("Dock logo")]
       : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt("Language")] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
@@ -714,6 +724,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       thinkingSliderStyle: DEFAULT_UNIFIED_SETTINGS.thinkingSliderStyle,
+      workingIndicatorStyle: DEFAULT_UNIFIED_SETTINGS.workingIndicatorStyle,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
@@ -734,6 +745,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
+      macDockIconStyle: DEFAULT_UNIFIED_SETTINGS.macDockIconStyle,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
@@ -1133,6 +1145,11 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection id="editor" title={gt("Editor")}>
+        <DefaultEditorSettingsRow />
+        <EditorFormatRulesSettingsRow />
       </SettingsSection>
 
       <SettingsSection id="display" title={gt("Display")}>

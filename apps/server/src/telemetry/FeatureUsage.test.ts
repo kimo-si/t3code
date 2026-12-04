@@ -63,6 +63,13 @@ it("reads RPC variants from enums, never from paths or text", () => {
   expect(
     featureUsage(WS_METHODS.shellOpenInEditor, { cwd: "/Users/someone/secret", editor: "cursor" }),
   ).toEqual({ feature: "editor.open", variant: "cursor" });
+  expect(
+    featureUsage(WS_METHODS.shellOpenInEditor, {
+      cwd: "/Users/someone/secret",
+      editor: "custom",
+      customAppPath: "/Applications/SecretEditor.app",
+    }),
+  ).toEqual({ feature: "editor.open", variant: "custom" });
   expect(featureUsage(WS_METHODS.terminalOpen, { cwd: "/Users/someone/secret" })).toEqual({
     feature: "terminal.open",
   });

@@ -1101,6 +1101,46 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+export function resolveSettleableProjectThreads<
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "settledOverride">,
+>(threads: readonly TThread[], serverConfigs: ReadonlyMap<EnvironmentId, unknown>): TThread[] {
+  return threads.filter(
+    (thread) => serverConfigs.has(thread.environmentId) && thread.settledOverride !== "settled",
+  );
+}
+
+export function resolveSettleableProjectGroupThreads<
+  TThread extends ThreadSnoozeShell &
+    Pick<
+      SidebarThreadSummary,
+      "environmentId" | "projectId" | "archivedAt" | "pinnedAt" | "settledOverride"
+    >,
+>(input: {
+  readonly group: {
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: string;
+    }>;
+  };
+  readonly threads: readonly TThread[];
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, unknown>;
+  readonly now: string;
+}): TThread[] {
+  const memberKeys = new Set(
+    input.group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+  );
+  return resolveSettleableProjectThreads(
+    input.threads.filter(
+      (thread) =>
+        memberKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+        thread.archivedAt === null &&
+        thread.pinnedAt == null &&
+        !effectiveSnoozed(thread, { now: input.now }),
+    ),
+    input.serverConfigs,
+  );
+}
+
 export type SidebarV2TopStatusKind =
   | "approval"
   | "done"

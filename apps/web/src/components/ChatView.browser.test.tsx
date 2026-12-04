@@ -1149,3 +1149,110 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
 });
+
+it("selecting assistant text can start and reuse a side chat with inline citations and model switching", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-cite", 2);
+  const seededSide = {
+    ...threadWithHistory("seeded-side", 1),
+    sideChatOf: thread.id,
+    olderSettled: true as const,
+  };
+  using _environment = installFakeEnvironment([thread, seededSide], {
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText("Answer 1 for side-cite.")).toBeVisible();
+
+  await userEvent.tripleClick(page.getByText("Answer 0 for side-cite."));
+  await expect
+    .element(page.getByRole("button", { name: "Cite selection in composer" }))
+    .toBeVisible();
+  const askButton = page.getByRole("button", { name: "Ask about selection in side chat" });
+  await expect.element(askButton).toBeVisible();
+  await askButton.click();
+
+  await vi.waitFor(() => {
+    const forks = dispatchedCommands().filter((command) => command.type === "thread.fork");
+    expect(forks).toHaveLength(1);
+    expect(forks[0]).toMatchObject({ sideChat: true, sourceThreadId: thread.id });
+  });
+  const forkCommand = dispatchedCommands().find(
+    (command): command is Extract<typeof command, { type: "thread.fork" }> =>
+      command.type === "thread.fork",
+  )!;
+  const sideChatId = forkCommand.targetThreadId;
+  const pane = screen.getByTestId("side-thread-pane");
+  await expect.element(pane).toBeVisible();
+  const sideEditor = screen.getByRole("textbox", { name: "Message Side chat", exact: true });
+  await expect.element(sideEditor).toBeVisible();
+  await expect.element(sideEditor).toHaveFocus();
+  await vi.waitFor(() =>
+    expect(pane.element().querySelectorAll('[data-assistant-citation-chip="true"]')).toHaveLength(
+      1,
+    ),
+  );
+
+  // Selecting a second snippet appends to the already open side chat instead of forking again.
+  await userEvent.tripleClick(page.getByText("Answer 1 for side-cite."));
+  await page.getByRole("button", { name: "Ask about selection in side chat" }).click();
+  await vi.waitFor(() =>
+    expect(pane.element().querySelectorAll('[data-assistant-citation-chip="true"]')).toHaveLength(
+      2,
+    ),
+  );
+  expect(dispatchedCommands().filter((command) => command.type === "thread.fork")).toHaveLength(1);
+  await expect.element(sideEditor).toHaveFocus();
+  await insertText("compare these");
+
+  // Switch models inside the side chat before sending.
+  await pane.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  await page.getByRole("option", { name: "GPT-5.5", exact: false }).click();
+  await expect.element(pane.getByRole("button", { name: "GPT-5.5", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  await pane.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: sideChatId,
+        modelSelection: expect.objectContaining({
+          instanceId: "codex",
+          model: "gpt-5.5",
+        }),
+      }),
+    ),
+  );
+  const sent = dispatchedCommands().find(
+    (command): command is Extract<typeof command, { type: "message.dispatch" }> =>
+      command.type === "message.dispatch" && command.threadId === sideChatId,
+  )!;
+  expect(sent.text).toContain("Answer+0+for+side-cite");
+  expect(sent.text).toContain("Answer+1+for+side-cite");
+  expect(sent.text).toContain("compare these");
+
+  // Selecting assistant text inside a side chat keeps Cite and hides Ask in side chat.
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useRightPanelStore.getState().openThread(parentRef, seededSide.id);
+  await expect.element(pane.getByText("Answer 0 for seeded-side.")).toBeVisible();
+  await userEvent.tripleClick(pane.getByText("Answer 0 for seeded-side."));
+  await expect
+    .element(page.getByRole("button", { name: "Cite selection in composer" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Ask about selection in side chat" }))
+    .not.toBeInTheDocument();
+});

@@ -5,8 +5,15 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   captureAssistantTextSelection,
@@ -19,23 +26,26 @@ import {
   type SelectionActionPoint,
 } from "~/lib/selectionActions";
 import { Button } from "../ui/button";
+import { Separator } from "../ui/separator";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onAskInSideChat,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onAskInSideChat?: ((citation: AssistantCitation) => boolean) | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     position: SelectionActionPoint;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const toolbarRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
@@ -163,10 +173,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-      if (toolbar.disabled) return;
+      const firstAction = toolbar.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      if (!firstAction) return;
       event.preventDefault();
       event.stopPropagation();
-      toolbar.focus({ preventScroll: true });
+      firstAction.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
@@ -181,41 +192,105 @@ export function AssistantSelectionToolbar({
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const showSideChatAction = !tooLong && onAskInSideChat !== undefined;
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+  const runSelectionAction = (apply: () => boolean) => {
+    if (tooLong || !apply()) return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
+  const onToolbarKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (
+      !showSideChatAction ||
+      (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    const buttons = Array.from(
+      toolbarRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [],
+    );
+    if (buttons.length < 2) return;
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    if (index === -1) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus({ preventScroll: true });
+  };
   return createPortal(
-    <Button
+    <div
       ref={toolbarRef}
-      type="button"
-      size="xs"
-      variant="glass"
-      disabled={tooLong}
-      aria-label={tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
+      role={showSideChatAction ? "toolbar" : undefined}
+      aria-label={showSideChatAction ? gt("Selection actions") : undefined}
+      className={
+        showSideChatAction
+          ? "surface-glass fixed z-50 inline-flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-xl border border-border/60 p-0.5 shadow-sm"
+          : "fixed z-50 max-w-[calc(100vw-1rem)]"
+      }
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
-      onClick={cite}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
+      onKeyDown={onToolbarKeyDown}
     >
-      <QuoteIcon aria-hidden="true" className="size-3.5" />
-      {tooLong
-        ? gt("Shorten selection")
-        : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-    </Button>,
+      {showSideChatAction ? (
+        <>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={gt("Cite selection in composer")}
+            onClick={() =>
+              runSelectionAction(() => onCite(selection.citation, selection.sourceAnchor))
+            }
+          >
+            <QuoteIcon aria-hidden="true" className="size-3.5" />
+            {gt("Cite", { $context: "verb, button that quotes the selected text" })}
+          </Button>
+          <Separator orientation="vertical" className="h-3.5" />
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={gt("Ask about selection in side chat")}
+            onClick={() => runSelectionAction(() => onAskInSideChat(selection.citation))}
+          >
+            <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
+            {gt("Ask in side chat")}
+          </Button>
+        </>
+      ) : (
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          disabled={tooLong}
+          aria-label={
+            tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
+          }
+          onClick={() =>
+            runSelectionAction(() => onCite(selection.citation, selection.sourceAnchor))
+          }
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt("Shorten selection")
+            : gt("Cite", { $context: "verb, button that quotes the selected text" })}
+        </Button>
+      )}
+    </div>,
     document.body,
   );
 }

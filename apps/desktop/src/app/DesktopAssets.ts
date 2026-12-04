@@ -13,6 +13,11 @@ export interface DesktopIconPaths {
   readonly png: Option.Option<string>;
 }
 
+export interface MacDockIconPaths {
+  readonly dark: Option.Option<string>;
+  readonly light: Option.Option<string>;
+}
+
 export class DesktopAssetProbeError extends Schema.TaggedError<DesktopAssetProbeError>()(
   "DesktopAssetProbeError",
   {
@@ -30,6 +35,7 @@ export class DesktopAssets extends Context.Service<
   DesktopAssets,
   {
     readonly iconPaths: Effect.Effect<DesktopIconPaths>;
+    readonly macDockIconPaths: Effect.Effect<MacDockIconPaths>;
     readonly resolveResourcePath: (
       fileName: string,
     ) => Effect.Effect<Option.Option<string>, DesktopAssetProbeError>;
@@ -120,18 +126,47 @@ const resolveIconPath = Effect.fn("desktop.assets.resolveIconPath")(function* (
 });
 
 /** @public */
-export const make = Effect.gen(function* () {
+export const resolveLightMacIconPath = Effect.fn("desktop.assets.resolveLightMacIconPath")(
+  function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const fs = yield* FileSystem.FileSystem;
+
+    if (!environment.isPackaged) {
+      const sourcePath = environment.path.join(
+        environment.rootDir,
+        "assets",
+        "prod",
+        "light-macos-1024.png",
+      );
+      const exists = yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => false));
+      if (exists) {
+        return Option.some(sourcePath);
+      }
+    }
+
+    return yield* resolveResourcePath("icon-light.png");
+  },
+);
+
+const make = Effect.gen(function* () {
   const context = yield* Effect.context<
     FileSystem.FileSystem | DesktopEnvironment.DesktopEnvironment
   >();
-  const [ico, icns, png] = yield* Effect.all(
-    [resolveIconPath("ico"), resolveIconPath("icns"), resolveIconPath("png")] as const,
+  const [ico, icns, png, lightMacPng] = yield* Effect.all(
+    [
+      resolveIconPath("ico"),
+      resolveIconPath("icns"),
+      resolveIconPath("png"),
+      resolveLightMacIconPath(),
+    ] as const,
     { concurrency: "unbounded" },
   );
   const iconPaths = { ico, icns, png } satisfies DesktopIconPaths;
+  const macDockIconPaths = { dark: png, light: lightMacPng } satisfies MacDockIconPaths;
 
   return DesktopAssets.of({
     iconPaths: Effect.succeed(iconPaths),
+    macDockIconPaths: Effect.succeed(macDockIconPaths),
     resolveResourcePath: Effect.fn("desktop.assets.resolveResourcePath.scoped")(
       function* (fileName) {
         return yield* resolveResourcePath(fileName).pipe(Effect.provide(context));

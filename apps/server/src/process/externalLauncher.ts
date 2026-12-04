@@ -1,6 +1,7 @@
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
+  CUSTOM_EDITOR_ID,
   EDITORS,
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
@@ -527,6 +528,19 @@ export class ExternalLauncher extends Context.Service<
   }
 >()("t3/process/externalLauncher") {}
 
+const resolvePlainTargetPath = Effect.fn("externalLauncher.resolvePlainTargetPath")(function* (
+  target: string,
+  position: LaunchEditorInput["position"],
+) {
+  if (position !== undefined) return target;
+  const parsed = parseTargetPathAndPosition(target);
+  if (Option.isNone(parsed)) return target;
+  const existsLiterally = yield* (yield* FileSystem.FileSystem)
+    .exists(target)
+    .pipe(Effect.orElseSucceed(() => false));
+  return existsLiterally ? target : parsed.value.path;
+});
+
 const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   input: LaunchEditorInput,
 ): Effect.fn.Return<
@@ -541,6 +555,37 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     "externalLauncher.cwd": input.cwd,
     "externalLauncher.platform": platform,
   });
+  if (input.editor === CUSTOM_EDITOR_ID) {
+    if (input.customAppPath === undefined) {
+      return yield* new ExternalLauncherUnsupportedEditorError({ editor: CUSTOM_EDITOR_ID });
+    }
+    const customTarget = yield* resolvePlainTargetPath(input.cwd, input.position);
+    const normalizedAppPath = input.customAppPath.replace(/[\\/]+$/, "");
+    if (platform === "darwin" && normalizedAppPath.toLowerCase().endsWith(".app")) {
+      const exists = yield* (yield* FileSystem.FileSystem)
+        .exists(normalizedAppPath)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!exists) {
+        return yield* new ExternalLauncherCommandNotFoundError({
+          editor: CUSTOM_EDITOR_ID,
+          command: normalizedAppPath,
+        });
+      }
+      return {
+        editor: CUSTOM_EDITOR_ID,
+        target: customTarget,
+        command: "open",
+        args: ["-a", normalizedAppPath, customTarget],
+        waitForExit: true,
+      };
+    }
+    return {
+      editor: CUSTOM_EDITOR_ID,
+      target: customTarget,
+      command: input.customAppPath,
+      args: [customTarget],
+    };
+  }
   const editorDef = EDITORS.find((editor) => editor.id === input.editor);
   if (!editorDef) {
     return yield* new ExternalLauncherUnknownEditorError({ editor: input.editor });
@@ -604,12 +649,23 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* resolveFileManagerRevealLaunch(target, platform, env, command);
   }
 
+  if (input.browser === "chrome") {
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(target)
+      .pipe(Effect.orElseSucceed(() => true));
+    if (!exists) {
+      return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
+    }
+    return yield* resolveChromeLaunch(target, platform, env, command);
+  }
+
+  const fileManagerTarget = yield* resolvePlainTargetPath(target, input.position);
   if (platform === "win32") {
     // ShellExecute honours replacement folder handlers that explorer.exe bypasses.
     return {
       ...powerShellFileManagerLaunch(
-        target,
-        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(target))}`,
+        fileManagerTarget,
+        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
         resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
@@ -618,12 +674,12 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
 
   return {
     editor: editorDef.id,
-    target,
+    target: fileManagerTarget,
     command,
     args:
       command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
-        ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
-        : [target],
+        ? [yield* resolveWslFileManagerPath(fileManagerTarget, env.WSL_DISTRO_NAME)]
+        : [fileManagerTarget],
   };
 });
 
@@ -653,6 +709,92 @@ function powerShellFileManagerLaunch(
 function normalizeWindowsFileManagerPath(target: string): string {
   return target.replaceAll("/", "\\");
 }
+
+const MACOS_CHROME_BUNDLE_ID = "com.google.Chrome";
+const MACOS_CHROME_APP_NAME = "Google Chrome.app";
+
+const resolveChromeLaunch = Effect.fn("resolveChromeLaunch")(function* (
+  target: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  fallbackCommand: string,
+): Effect.fn.Return<
+  EditorLaunch,
+  never,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  if (platform === "darwin") {
+    const home = yield* HostProcess.HomeDirectory;
+    const chromeInstalled =
+      (yield* fileSystem
+        .exists(`/Applications/${MACOS_CHROME_APP_NAME}`)
+        .pipe(Effect.orElseSucceed(() => false))) ||
+      (yield* fileSystem
+        .exists(path.join(home, "Applications", MACOS_CHROME_APP_NAME))
+        .pipe(Effect.orElseSucceed(() => false)));
+    return {
+      editor: "file-manager",
+      target,
+      command: "open",
+      args: chromeInstalled ? ["-b", MACOS_CHROME_BUNDLE_ID, target] : [target],
+      waitForExit: true,
+    };
+  }
+
+  if (platform === "win32") {
+    const normalizedTarget = normalizeWindowsFileManagerPath(target);
+    const chromeCandidates = [
+      env.ProgramFiles && `${env.ProgramFiles}\\Google\\Chrome\\Application\\chrome.exe`,
+      env["ProgramFiles(x86)"] &&
+        `${env["ProgramFiles(x86)"]}\\Google\\Chrome\\Application\\chrome.exe`,
+      env.LOCALAPPDATA && `${env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe`,
+    ].filter((candidate): candidate is string => Boolean(candidate));
+    for (const candidate of chromeCandidates) {
+      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return {
+          editor: "file-manager",
+          target,
+          command: candidate,
+          args: [normalizedTarget],
+        };
+      }
+    }
+    return {
+      ...powerShellFileManagerLaunch(
+        target,
+        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizedTarget)}`,
+        resolvePowerShellPath(env),
+      ),
+      detached: WINDOWS_POWERSHELL_DETACHED,
+    };
+  }
+
+  if (!shouldUseWindowsHostFromWsl(platform, env)) {
+    for (const candidate of ["google-chrome", "google-chrome-stable"]) {
+      if (yield* isCommandAvailable(candidate, { env })) {
+        return {
+          editor: "file-manager",
+          target,
+          command: candidate,
+          args: [target],
+        };
+      }
+    }
+  }
+
+  return {
+    editor: "file-manager",
+    target,
+    command: fallbackCommand,
+    args:
+      fallbackCommand === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
+        ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
+        : [target],
+  };
+});
 
 const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch")(function* (
   target: string,
@@ -823,7 +965,9 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   const cwd = expandHomePath(input.cwd, home);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
-  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
+  const customAppPath =
+    input.customAppPath === undefined ? undefined : expandHomePath(input.customAppPath, home);
+  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot, customAppPath });
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
     if (

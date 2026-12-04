@@ -269,7 +269,7 @@ export function ResetCredits(props: {
     const result = await consume({ environmentId, input: choice.input });
     setBusy(false);
     if (result._tag === "Success") {
-      setStatus(result.value.warning ?? resolveNow(OUTCOME_TEXT[result.value.outcome]));
+      setStatus(resolveNow(OUTCOME_TEXT[result.value.outcome]));
       return;
     }
     setStatus(

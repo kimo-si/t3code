@@ -659,7 +659,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 1.45s linear infinite;
+  animation: live-activity-focus 1.5s steps(45) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -672,7 +672,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 1.45s linear infinite;
+  animation: live-activity-focus-counter 1.5s steps(45) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -910,7 +910,87 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
-  :is(html[data-theme-id="t3-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  html[data-theme-id="obsidian-slate"] {
+    --stage-art-top: oklch(0.66 0.052 258);
+    --stage-art-mid: oklch(0.48 0.062 258);
+    --stage-art-bottom: oklch(0.29 0.048 262);
+    --stage-art-highlight: oklch(0.93 0.015 262);
+    --stage-art-secondary: oklch(0.69 0.056 254);
+    --stage-art-tertiary: oklch(0.64 0.064 242);
+    --stage-art-line: oklch(0.95 0.012 262);
+
+    @variant dark {
+      --stage-art-top: oklch(0.44 0.044 260);
+      --stage-art-mid: oklch(0.32 0.038 262);
+      --stage-art-bottom: oklch(0.21 0.024 266);
+      --stage-art-highlight: oklch(0.9 0.02 258);
+      --stage-art-secondary: oklch(0.62 0.052 256);
+      --stage-art-tertiary: oklch(0.58 0.055 244);
+      --stage-art-line: oklch(0.93 0.016 260);
+    }
+  }
+
+  html[data-theme-id="warm-charcoal"] {
+    --stage-art-top: oklch(0.64 0.068 54);
+    --stage-art-mid: oklch(0.47 0.072 48);
+    --stage-art-bottom: oklch(0.29 0.045 44);
+    --stage-art-highlight: oklch(0.93 0.018 72);
+    --stage-art-secondary: oklch(0.68 0.076 54);
+    --stage-art-tertiary: oklch(0.61 0.088 38);
+    --stage-art-line: oklch(0.95 0.014 74);
+    --stage-night-top: oklch(0.38 0.054 48);
+    --stage-night-mid: oklch(0.29 0.04 45);
+    --stage-night-bottom: oklch(0.21 0.022 44);
+    --stage-night-highlight: oklch(0.88 0.036 62);
+    --stage-night-secondary: oklch(0.6 0.082 50);
+    --stage-night-tertiary: oklch(0.54 0.088 38);
+    --stage-night-line: oklch(0.92 0.026 68);
+
+    @variant dark {
+      --stage-art-top: oklch(0.45 0.062 50);
+      --stage-art-mid: oklch(0.33 0.046 46);
+      --stage-art-bottom: oklch(0.21 0.022 46);
+      --stage-art-highlight: oklch(0.9 0.024 66);
+      --stage-art-secondary: oklch(0.62 0.085 50);
+      --stage-art-tertiary: oklch(0.56 0.09 38);
+      --stage-art-line: oklch(0.93 0.018 68);
+      --stage-night-top: oklch(0.33 0.044 48);
+      --stage-night-mid: oklch(0.25 0.03 48);
+      --stage-night-bottom: oklch(0.19 0.012 58);
+      --stage-night-highlight: oklch(0.84 0.038 60);
+      --stage-night-secondary: oklch(0.54 0.072 50);
+      --stage-night-tertiary: oklch(0.48 0.076 38);
+      --stage-night-line: oklch(0.89 0.026 66);
+    }
+  }
+
+  html[data-theme-id="smoked-ash"] {
+    --stage-art-top: oklch(0.65 0.062 296);
+    --stage-art-mid: oklch(0.48 0.078 295);
+    --stage-art-bottom: oklch(0.29 0.058 292);
+    --stage-art-highlight: oklch(0.93 0.018 298);
+    --stage-art-secondary: oklch(0.69 0.068 298);
+    --stage-art-tertiary: oklch(0.65 0.078 314);
+    --stage-art-line: oklch(0.95 0.014 298);
+
+    @variant dark {
+      --stage-art-top: oklch(0.45 0.056 295);
+      --stage-art-mid: oklch(0.33 0.048 293);
+      --stage-art-bottom: oklch(0.21 0.03 291);
+      --stage-art-highlight: oklch(0.9 0.024 298);
+      --stage-art-secondary: oklch(0.63 0.066 298);
+      --stage-art-tertiary: oklch(0.61 0.074 312);
+      --stage-art-line: oklch(0.93 0.018 298);
+    }
+  }
+
+  :is(
+    html[data-theme-id="t3-chat"],
+    html[data-theme-id="ocean"],
+    html[data-theme-id="iris"],
+    html[data-theme-id="obsidian-slate"],
+    html[data-theme-id="smoked-ash"]
+  ) {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -937,7 +1017,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
-    html[data-theme-id="iris"]
+    html[data-theme-id="iris"],
+    html[data-theme-id="obsidian-slate"],
+    html[data-theme-id="warm-charcoal"],
+    html[data-theme-id="smoked-ash"]
   ) {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);
@@ -1893,6 +1976,11 @@ code {
 
 /* Chat markdown rendering */
 
+:is([data-timeline-row-kind="message"], [data-timeline-row-kind="sent-message"]) div.chat-markdown {
+  font-size: 0.9375rem;
+  line-height: 1.53125rem;
+}
+
 .chat-markdown > :first-child {
   margin-top: 0;
 }
@@ -2203,6 +2291,45 @@ code {
 .chat-markdown.user-message-markdown :not(pre) > code {
   background: color-mix(in srgb, var(--contrast-message-foreground) 10%, transparent);
   color: var(--contrast-message-foreground);
+}
+
+html[data-theme-id="midnight-gold"] .chat-markdown:not(.user-message-markdown) {
+  --info-foreground: var(--update-foreground);
+
+  & .chat-markdown-file-link {
+    --context-chip-ink: var(--update-foreground);
+  }
+
+  @variant dark {
+    & :not(pre) > code {
+      background: var(--code-background);
+    }
+  }
+}
+
+html[data-theme-id="midnight-gold"] div.chat-markdown:not(.user-message-markdown) {
+  @variant dark {
+    color: var(--contrast-foreground);
+  }
+}
+
+html[data-theme-id="graphite-gold"] .chat-markdown:not(.user-message-markdown) {
+  --info-foreground: var(--update-foreground);
+
+  & .chat-markdown-file-link {
+    --context-chip-ink: var(--update-foreground);
+  }
+
+  & :not(pre) > code {
+    background: var(--code-background);
+    color: var(--code-foreground);
+  }
+}
+
+html[data-theme-id="graphite-gold"] div.chat-markdown:not(.user-message-markdown) {
+  @variant dark {
+    color: var(--contrast-foreground);
+  }
 }
 
 .chat-markdown strong {

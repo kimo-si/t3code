@@ -1,3 +1,4 @@
+import { DEFAULT_MAC_DOCK_ICON_STYLE, type MacDockIconStyle } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +9,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
@@ -28,6 +31,8 @@ export class DesktopAppIdentity extends Context.Service<
       DesktopUserData.DesktopUserDataInitializationError
     >;
     readonly configure: Effect.Effect<void>;
+    readonly syncDockIcon: Effect.Effect<void>;
+    readonly configureDockIcon: (style: MacDockIconStyle) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopAppIdentity") {}
 
@@ -41,6 +46,46 @@ const normalizeCommitHash = (value: string): Option.Option<string> => {
 /** @public */
 export const make = Effect.gen(function* () {
   const assets = yield* DesktopAssets.DesktopAssets;
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+  const electronTheme = yield* ElectronTheme.ElectronTheme;
+  const customDockIconAppliedRef = yield* Ref.make(false);
+
+  const readMacDockIconStyle = clientSettings.get.pipe(
+    Effect.map(
+      Option.match({
+        onNone: () => DEFAULT_MAC_DOCK_ICON_STYLE,
+        onSome: (settings) => settings.macDockIconStyle,
+      }),
+    ),
+    Effect.orElseSucceed(() => DEFAULT_MAC_DOCK_ICON_STYLE),
+  );
+
+  const applyDockIcon = Effect.fn("desktop.appIdentity.applyDockIcon")(function* (
+    style: MacDockIconStyle,
+  ) {
+    if (environment.platform !== "darwin") {
+      return;
+    }
+
+    const useLightIcon =
+      style === "light" || (style === "system" && !(yield* electronTheme.shouldUseDarkColors));
+    const appliedLightIcon = yield* Ref.get(customDockIconAppliedRef);
+
+    // Packaged bundles carry their dark icon in Info.plist; keep custom Finder icons unless reverting a light override.
+    if (!useLightIcon && environment.isPackaged && !appliedLightIcon) {
+      return;
+    }
+
+    const dockIconPaths = yield* assets.macDockIconPaths;
+    const iconPath = useLightIcon ? dockIconPaths.light : dockIconPaths.dark;
+    yield* Option.match(iconPath, {
+      onNone: () => Effect.void,
+      onSome: (resolvedPath) =>
+        electronApp
+          .setDockIcon(resolvedPath)
+          .pipe(Effect.andThen(Ref.set(customDockIconAppliedRef, useLightIcon))),
+    });
+  });
   const electronApp = yield* ElectronApp.ElectronApp;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -105,19 +150,25 @@ export const make = Effect.gen(function* () {
       yield* electronApp.setAppUserModelId(environment.appUserModelId);
     }
 
-    // Packaged bundles carry their icon in Info.plist; setting it again overwrites the user's custom icon.
-    if (environment.platform === "darwin" && !environment.isPackaged) {
-      const iconPaths = yield* assets.iconPaths;
-      yield* Option.match(iconPaths.png, {
-        onNone: () => Effect.void,
-        onSome: electronApp.setDockIcon,
-      });
-    }
+    yield* applyDockIcon(yield* readMacDockIconStyle);
   }).pipe(Effect.withSpan("desktop.appIdentity.configure"));
+
+  const syncDockIcon = readMacDockIconStyle.pipe(
+    Effect.flatMap((style) => (style === "system" ? applyDockIcon(style) : Effect.void)),
+    Effect.withSpan("desktop.appIdentity.syncDockIcon"),
+  );
+
+  const configureDockIcon = Effect.fn("desktop.appIdentity.configureDockIcon")(function* (
+    style: MacDockIconStyle,
+  ) {
+    yield* applyDockIcon(style);
+  });
 
   return DesktopAppIdentity.of({
     resolveUserDataPath: userDataPath,
     configure,
+    syncDockIcon,
+    configureDockIcon,
   });
 });
 

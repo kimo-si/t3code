@@ -2,18 +2,31 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
+  CUSTOM_EDITOR_ID,
   EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { memo, use, useRef } from "react";
+import { memo, use, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { usePreferredEditor } from "../../editorPreferences";
-import { editorLabelForPlatform } from "../../editorLabels";
+import {
+  canPickCustomEditorApplication,
+  includeCustomEditor,
+  normalizeCustomEditorPath,
+  resolveFormatEditorForPath,
+  useCustomEditorPath,
+  useFileFormatEditorRules,
+  usePreferredEditor,
+} from "../../editorPreferences";
+import {
+  editorLabelForPlatform,
+  formatRuleEditorLabel,
+  openInEditorMenuLabel,
+} from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   openRemoteEditorUrl,
@@ -22,7 +35,7 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { ChevronDownIcon, FolderOpenIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -30,6 +43,7 @@ import {
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubTrigger,
@@ -58,13 +72,14 @@ const resolveOpenInOptions = (
   platform: string,
   availableEditors: ReadonlyArray<EditorId>,
   resolve: MessageResolver,
+  customEditorPath?: string | null,
 ): ReadonlyArray<OpenInOption> => {
   const availableEditorSet = new Set(availableEditors);
   return editorIconOptions(platform)
     .filter((option) => availableEditorSet.has(option.value))
     .map((option) => ({
       ...option,
-      label: editorLabelForPlatform(option.value, platform, resolve),
+      label: editorLabelForPlatform(option.value, platform, resolve, customEditorPath),
     }));
 };
 
@@ -108,17 +123,65 @@ export const OpenInPicker = memo(function OpenInPicker({
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
-  const environmentLabel = useEnvironment(environmentId)?.label ?? null;
+  const environment = useEnvironment(environmentId);
+  const environmentLabel = environment?.label ?? null;
+  const serverPlatformOs = environment?.serverConfig?.environment.platform.os;
+  const [customEditorPath, setCustomEditorPath] = useCustomEditorPath();
+  const [formatEditorRules] = useFileFormatEditorRules();
+  const [isPickingApplication, setIsPickingApplication] = useState(false);
+  const isLocalExec = remote.mode === "local-exec";
+  const canPickApplication =
+    isLocalExec && canPickCustomEditorApplication(serverPlatformOs, navigator.platform);
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const effectiveEditors = isLocalExec
+    ? includeCustomEditor(availableEditors, customEditorPath)
+    : remoteCapableEditors;
+  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors, {
+    allowCustom: isLocalExec,
+  });
+  const matchedFormatEditor =
+    openInCwdIsFile && openInCwd
+      ? resolveFormatEditorForPath(openInCwd, effectiveEditors, formatEditorRules, {
+          allowCustom: isLocalExec,
+        })
+      : null;
+  const primaryEditor = matchedFormatEditor?.editor ?? preferredEditor;
+  const primaryCustomAppPath = matchedFormatEditor
+    ? (matchedFormatEditor.customAppPath ?? null)
+    : customEditorPath;
+  const isPrimaryFormatRule = matchedFormatEditor !== null;
   const isEditorUnavailable = (editor: EditorId | null) =>
-    editor === "file-manager" && fileManagerAction === "unavailable";
+    (editor === "file-manager" && fileManagerAction === "unavailable") ||
+    (editor === CUSTOM_EDITOR_ID && customEditorPath === null);
+  const isPrimaryUnavailable = isPrimaryFormatRule
+    ? primaryEditor === CUSTOM_EDITOR_ID && primaryCustomAppPath === null
+    : isEditorUnavailable(preferredEditor);
 
-  const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
+  const openInEditor = async (
+    editorId: EditorId | null,
+    openOptions?: {
+      readonly customAppPathOverride?: string | null;
+      readonly persistPreference?: boolean;
+      readonly suppressReveal?: boolean;
+    },
+  ): Promise<boolean> => {
     if (!openInCwd) return false;
     const editor = editorId ?? preferredEditor;
-    if (!editor || isEditorUnavailable(editor)) return false;
+    const resolvedCustomAppPath =
+      editor === CUSTOM_EDITOR_ID
+        ? openOptions?.customAppPathOverride !== undefined
+          ? openOptions.customAppPathOverride
+          : customEditorPath
+        : null;
+    const suppressReveal = openOptions?.suppressReveal === true;
+    const shouldPersist = openOptions?.persistPreference !== false;
+    if (
+      !editor ||
+      (!suppressReveal && editor === "file-manager" && fileManagerAction === "unavailable") ||
+      (editor === CUSTOM_EDITOR_ID && resolvedCustomAppPath === null)
+    ) {
+      return false;
+    }
     if (remote.mode === "remote-unavailable") return false;
     if (remote.mode === "remote-links") {
       const url = buildRemoteOpenUrl({
@@ -133,7 +196,9 @@ export const OpenInPicker = memo(function OpenInPicker({
       const opened = await openRemoteEditorUrl(url);
       if (!opened) return false;
       markRemoteHintSeen();
-      setPreferredEditor(editor);
+      if (shouldPersist) {
+        setPreferredEditor(editor);
+      }
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
@@ -142,11 +207,31 @@ export const OpenInPicker = memo(function OpenInPicker({
       input: {
         cwd: openInCwd,
         editor,
-        ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
+        ...(resolvedCustomAppPath === null ? {} : { customAppPath: resolvedCustomAppPath }),
+        ...(!suppressReveal && fileManagerAction === "reveal" && editor === "file-manager"
+          ? { reveal: true }
+          : {}),
       },
     });
-    setPreferredEditor(editor);
+    if (shouldPersist) {
+      setPreferredEditor(editor);
+    }
     return (await result)._tag === "Success";
+  };
+
+  const chooseCustomApplication = async () => {
+    const pickApplication = window.desktopBridge?.pickApplication;
+    if (!pickApplication || isPickingApplication) return;
+    setIsPickingApplication(true);
+    const picked = await pickApplication(customEditorPath ?? undefined).catch(() => null);
+    setIsPickingApplication(false);
+    const normalized = normalizeCustomEditorPath(picked);
+    if (normalized === null) return;
+    setCustomEditorPath(normalized);
+    setPreferredEditor(CUSTOM_EDITOR_ID);
+    if (presentation === "menu") {
+      void openInEditor(CUSTOM_EDITOR_ID, { customAppPathOverride: normalized });
+    }
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -155,8 +240,32 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
-  const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
+  const options = resolveOpenInOptions(
+    navigator.platform,
+    effectiveEditors,
+    messages,
+    customEditorPath,
+  );
+  const matchedPrimaryIconOption =
+    matchedFormatEditor !== null
+      ? editorIconOptions(navigator.platform).find(
+          ({ value }) => value === matchedFormatEditor.editor,
+        )
+      : undefined;
+  const primaryOption =
+    matchedFormatEditor !== null
+      ? matchedPrimaryIconOption
+        ? {
+            ...matchedPrimaryIconOption,
+            label: formatRuleEditorLabel(
+              matchedFormatEditor.editor,
+              navigator.platform,
+              messages,
+              primaryCustomAppPath,
+            ),
+          }
+        : null
+      : (options.find(({ value }) => value === preferredEditor) ?? null);
   const primaryLabel = isPanel
     ? primaryOption
       ? gt("Open in {editor}", { editor: primaryOption.label })
@@ -182,7 +291,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {options.length === 0 && !canPickApplication && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               <T>No installed editors found</T>
             </MenuItem>
@@ -211,6 +320,21 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
+          {canPickApplication && (
+            <>
+              {options.length > 0 && <MenuSeparator />}
+              <MenuItem
+                density={presentation === "menu" ? "touch" : "default"}
+                disabled={isPickingApplication || !openInCwd || !canOpenEditor}
+                onClick={() => void chooseCustomApplication()}
+              >
+                <FolderOpenIcon aria-hidden="true" className="text-muted-foreground" />
+                <MenuItemLabel>
+                  <T>Choose application…</T>
+                </MenuItemLabel>
+              </MenuItem>
+            </>
+          )}
           {remote.mode === "remote-links" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
@@ -230,14 +354,26 @@ export const OpenInPicker = memo(function OpenInPicker({
         {primaryOption && (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
-            disabled={!openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)}
-            onClick={() => openInEditor(preferredEditor)}
+            disabled={!openInCwd || !canOpenEditor || isPrimaryUnavailable}
+            onClick={() =>
+              openInEditor(primaryEditor, {
+                customAppPathOverride: primaryCustomAppPath,
+                persistPreference: !isPrimaryFormatRule,
+                suppressReveal: isPrimaryFormatRule,
+              })
+            }
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
             <MenuItemLabel>
-              <T>
-                Open in <Var>{primaryOption.label}</Var>
-              </T>
+              {isPrimaryFormatRule && primaryEditor === "file-manager" ? (
+                openInEditorMenuLabel(primaryEditor, messages, primaryCustomAppPath, {
+                  isFileFormatRule: true,
+                })
+              ) : (
+                <T>
+                  Open in <Var>{primaryOption.label}</Var>
+                </T>
+              )}
             </MenuItemLabel>
             {openFavoriteEditorShortcutLabel && (
               <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
@@ -257,7 +393,13 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
-  const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
+  const primaryControlLabel = compact
+    ? isPrimaryFormatRule && primaryOption
+      ? openInEditorMenuLabel(primaryEditor, messages, primaryCustomAppPath, {
+          isFileFormatRule: true,
+        })
+      : gt("Open file in preferred editor")
+    : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
       aria-label={primaryControlLabel}
@@ -267,14 +409,23 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={
-        !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
-      }
+      disabled={!primaryEditor || !openInCwd || !canOpenEditor || isPrimaryUnavailable}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-        void openInEditor(preferredEditor).then((opened) => {
+        if (!primaryEditor) return;
+        const label = isPrimaryFormatRule
+          ? formatRuleEditorLabel(primaryEditor, navigator.platform, messages, primaryCustomAppPath)
+          : editorLabelForPlatform(
+              primaryEditor,
+              navigator.platform,
+              messages,
+              primaryCustomAppPath,
+            );
+        void openInEditor(primaryEditor, {
+          customAppPathOverride: primaryCustomAppPath,
+          persistPreference: !isPrimaryFormatRule,
+          suppressReveal: isPrimaryFormatRule,
+        }).then((opened) => {
           if (opened) announce(gt("Opened in {editor}", { editor: label }));
         });
       }}

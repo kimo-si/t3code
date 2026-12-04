@@ -1,4 +1,5 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -8,6 +9,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { settleThreadsAndAdvance } from "../settleAndAdvance";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
@@ -15,10 +17,18 @@ import { CommandPalette } from "./CommandPalette";
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
+  serverConfigs: new Map<EnvironmentId, EnvironmentServerConfig>(),
   activeThread: undefined as Thread | undefined,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
 }));
+vi.mock("../settleAndAdvance", async (original) => {
+  const actual = await original<typeof import("../settleAndAdvance")>();
+  return {
+    ...actual,
+    settleThreadsAndAdvance: vi.fn(actual.settleThreadsAndAdvance),
+  };
+});
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
@@ -47,6 +57,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
+  useServerConfigs: () => entities.serverConfigs,
   useVisibleThreadShells: () => entities.threads,
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
@@ -58,9 +69,11 @@ function setup(state: Partial<typeof entities> = {}) {
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
+  entities.serverConfigs = state.serverConfigs ?? new Map();
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
   entities.handleNewThread.mockClear();
+  vi.mocked(settleThreadsAndAdvance).mockClear();
 }
 
 function makeProject(title: string): Project {
@@ -383,5 +396,56 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("settles only active non-parked threads in the current project from the command palette", async () => {
+    const acme = makeProject("acme");
+    const activeOne = makeThreadFixture({
+      environmentId: acme.environmentId,
+      projectId: acme.id,
+      id: ThreadId.make("acme-1"),
+      title: "Acme one",
+    });
+    const activeTwo = makeThreadFixture({
+      environmentId: acme.environmentId,
+      projectId: acme.id,
+      id: ThreadId.make("acme-2"),
+      title: "Acme two",
+    });
+    const pinned = makeThreadFixture({
+      environmentId: acme.environmentId,
+      projectId: acme.id,
+      id: ThreadId.make("acme-pinned"),
+      title: "Acme pinned",
+      pinnedAt: "2026-03-01T00:00:00.000Z",
+    });
+    const settled = makeThreadFixture({
+      environmentId: acme.environmentId,
+      projectId: acme.id,
+      id: ThreadId.make("acme-settled"),
+      title: "Acme settled",
+      settledOverride: "settled",
+    });
+    setup({
+      projects: [acme],
+      threads: [activeOne, activeTwo, pinned, settled],
+      serverConfigs: new Map([
+        [
+          acme.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+      activeThread: activeOne,
+    });
+    vi.mocked(settleThreadsAndAdvance).mockReturnValueOnce(true);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Settle all threads in acme" });
+    await page.getByRole("option", { name: /Settle all threads in acme/ }).click();
+
+    expect(settleThreadsAndAdvance).toHaveBeenCalledExactlyOnceWith([
+      { environmentId: acme.environmentId, threadId: activeOne.id },
+      { environmentId: acme.environmentId, threadId: activeTwo.id },
+    ]);
   });
 });

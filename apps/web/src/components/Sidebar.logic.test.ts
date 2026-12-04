@@ -38,6 +38,8 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
+  resolveSettleableProjectGroupThreads,
+  resolveSettleableProjectThreads,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -1854,5 +1856,85 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("resolveSettleableProjectThreads", () => {
+  const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+  const serverConfigs = new Map<EnvironmentId, unknown>([[localEnvironmentId, {}]]);
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const now = "2026-06-01T12:00:00.000Z";
+
+  it("returns only unsettled active threads in environments with loaded server configs", () => {
+    const active = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("active"),
+    });
+    const settled = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("settled"),
+      settledOverride: "settled",
+      settledAt: "2026-06-01T10:00:00.000Z",
+    });
+    const unsupported = makeThreadFixture({
+      environmentId: remoteEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("unsupported"),
+    });
+
+    expect(resolveSettleableProjectThreads([active, settled, unsupported], serverConfigs)).toEqual([
+      active,
+    ]);
+  });
+
+  it("excludes pinned, snoozed, archived, settled, and other-project threads for a project group", () => {
+    const active = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("active"),
+    });
+    const pinned = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("pinned"),
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+    });
+    const snoozed = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("snoozed"),
+      snoozedUntil: "2026-06-01T13:00:00.000Z",
+    });
+    const archived = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("archived"),
+      archivedAt: "2026-06-01T08:00:00.000Z",
+    });
+    const settled = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectA,
+      id: ThreadId.make("settled"),
+      settledOverride: "settled",
+    });
+    const otherProject = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: projectB,
+      id: ThreadId.make("other"),
+    });
+
+    expect(
+      resolveSettleableProjectGroupThreads({
+        group: {
+          memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectA }],
+        },
+        threads: [active, pinned, snoozed, archived, settled, otherProject],
+        serverConfigs,
+        now,
+      }),
+    ).toEqual([active]);
   });
 });

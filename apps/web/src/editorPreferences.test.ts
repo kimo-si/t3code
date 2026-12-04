@@ -110,3 +110,133 @@ it.each([
     });
   },
 );
+
+it("opens with customAppPath when custom editor is preferred and configured", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockImplementation((key: string) =>
+    key === "t3code:last-editor" ? "custom" : "/Applications/Windsurf.app",
+  );
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  await expect(open("/work/readme.md")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "custom",
+  });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: {
+      cwd: "/work/readme.md",
+      editor: "custom",
+      customAppPath: "/Applications/Windsurf.app",
+    },
+  });
+});
+
+it("falls back to custom editor when no built-in editors are available", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockImplementation((key: string) =>
+    key === "t3code:last-editor" ? null : "/usr/bin/subl",
+  );
+  const open = useOpenInPreferredEditor(secondary, []);
+  await expect(open("/work/readme.md")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "custom",
+  });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: {
+      cwd: "/work/readme.md",
+      editor: "custom",
+      customAppPath: "/usr/bin/subl",
+    },
+  });
+  expect(state.setPreference).toHaveBeenCalledTimes(1);
+});
+
+it("falls back to a built-in editor when custom is preferred but its path is empty", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockImplementation((key: string) =>
+    key === "t3code:last-editor" ? "custom" : key === "t3code:custom-editor-path" ? "   " : null,
+  );
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  await expect(open("/work/readme.md")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "vscode",
+  });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: {
+      cwd: "/work/readme.md",
+      editor: "vscode",
+    },
+  });
+  expect(state.setPreference).toHaveBeenCalledTimes(1);
+});
+
+it("uses matching file format rules without overwriting global default editor", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockImplementation((key: string) => {
+    if (key === "t3code:last-editor") return "cursor";
+    if (key === "t3code:editor-format-rules") {
+      return [
+        {
+          id: "preset:python",
+          category: "code",
+          presetId: "python",
+          extensions: ["py"],
+          editor: "pycharm",
+        },
+        {
+          id: "preset:pdf",
+          category: "document",
+          presetId: "pdf",
+          extensions: ["pdf"],
+          editor: "custom",
+          customAppPath: "/Applications/PDF Expert.app",
+        },
+        {
+          id: "custom:rust",
+          category: "code",
+          extensions: ["rs"],
+          editor: "zed",
+        },
+      ];
+    }
+    return null;
+  });
+  const open = useOpenInPreferredEditor(secondary, ["cursor", "pycharm", "file-manager"]);
+
+  await expect(open("/work/app.py:12")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "pycharm",
+  });
+  expect(state.run).toHaveBeenLastCalledWith({
+    environmentId: secondary,
+    input: { cwd: "/work/app.py:12", editor: "pycharm" },
+  });
+  expect(state.setPreference).not.toHaveBeenCalled();
+
+  await expect(open("/work/spec.pdf")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "custom",
+  });
+  expect(state.run).toHaveBeenLastCalledWith({
+    environmentId: secondary,
+    input: {
+      cwd: "/work/spec.pdf",
+      editor: "custom",
+      customAppPath: "/Applications/PDF Expert.app",
+    },
+  });
+
+  // Bypassing format rules (e.g., folder targets) uses the global default.
+  await expect(open("/work/app.py", { applyFormatRules: false })).resolves.toMatchObject({
+    _tag: "Success",
+    value: "cursor",
+  });
+
+  // Falls back to global default when the matched rule's editor is unavailable.
+  await expect(open("/work/main.rs")).resolves.toMatchObject({
+    _tag: "Success",
+    value: "cursor",
+  });
+});

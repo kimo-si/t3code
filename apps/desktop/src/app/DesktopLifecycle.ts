@@ -12,6 +12,7 @@ import type * as Electron from "electron";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -44,11 +45,12 @@ export type DesktopLifecycleRuntimeServices =
   | ElectronTheme.ElectronTheme;
 
 type DesktopLifecycleRegistrationServices =
+  | DesktopAppIdentity.DesktopAppIdentity
   | DesktopLifecycleRuntimeServices
   | ElectronWindow.ElectronWindow;
 
 /**
- * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopAppIdentity | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
@@ -249,6 +251,7 @@ export const make = DesktopLifecycle.of({
     );
   }),
   register: Effect.gen(function* () {
+    const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -259,7 +262,9 @@ export const make = DesktopLifecycle.of({
     const quit: QuitState = { phase: "running", waitingSinceNanos: 0n };
     yield* electronTheme.onUpdated(() => {
       void runEffect(
-        desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
+        Effect.all([desktopWindow.syncAppearance, appIdentity.syncDockIcon], {
+          concurrency: "unbounded",
+        }).pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
       );
     });
     yield* electronApp.onBeforeQuitForUpdate(() => {

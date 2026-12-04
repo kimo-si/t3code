@@ -805,6 +805,9 @@ function ThreadStatusLabel({
 }) {
   const m = useMessages();
   const label = m(status.label);
+  const dot = (
+    <span className={cn("rounded-full", compact ? "size-[9px]" : "h-1.5 w-1.5", status.dotClass)} />
+  );
   if (compact) {
     return (
       <SharedTooltipTrigger
@@ -817,11 +820,7 @@ function ThreadStatusLabel({
         }
         label={label}
       >
-        <span
-          className={`size-[9px] rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:animate-status-pulse" : ""
-          }`}
-        />
+        {dot}
       </SharedTooltipTrigger>
     );
   }
@@ -837,11 +836,7 @@ function ThreadStatusLabel({
       }
       label={label}
     >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
-        }`}
-      />
+      {dot}
       <span className="hidden md:inline">{label}</span>
     </SharedTooltipTrigger>
   );

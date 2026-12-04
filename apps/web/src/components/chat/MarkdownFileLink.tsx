@@ -46,7 +46,7 @@ interface MarkdownFileLinkProps {
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
-  openInEditorMenuLabel: string;
+  openInEditorMenuLabel?: string | undefined;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
@@ -80,7 +80,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
-  const handleOpenInEditor = () => {
+  const handleOpenExternally = () => {
     if (!onOpen) {
       return;
     }
@@ -127,7 +127,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       onOpenMedia();
       return;
     }
-    handleOpenInEditor();
+    handleOpenExternally();
   };
 
   const handleOpenInBrowser = () => {
@@ -259,7 +259,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
-          ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
+          ...(onOpen && openInEditorMenuLabel
+            ? ([{ id: "open", label: openInEditorMenuLabel }] as const)
+            : []),
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt("Open in integrated browser") }] as const)
             : []),
@@ -275,7 +277,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         return;
       }
       if (clicked === "open") {
-        handleOpenInEditor();
+        handleOpenExternally();
         return;
       }
       if (clicked === "open-in-browser") {
@@ -352,7 +354,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         event.preventDefault();
         event.stopPropagation();
         if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
-          handleOpenInEditor();
+          handleOpenExternally();
           return;
         }
         if (useBrowserPrimaryAction) {

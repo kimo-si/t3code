@@ -122,6 +122,76 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          "obsidian-slate": {
+            light: {
+              background: "oklch(0.972949 0.00287 264.542)",
+              foreground: "oklch(0.243635 0.022369 265.685)",
+              accent: "oklch(0.480534 0.064377 256.876)",
+              chrome: "oklch(0.972949 0.00287 264.542)",
+            },
+            dark: {
+              background: "oklch(0.191533 0.019399 265.965)",
+              foreground: "oklch(0.951276 0.007445 260.732)",
+              accent: "oklch(0.712047 0.058542 256.827)",
+              chrome: "oklch(0.191533 0.019399 265.965)",
+            },
+          },
+          "warm-charcoal": {
+            light: {
+              background: "oklch(0.965079 0.007389 80.721)",
+              foreground: "oklch(0.238458 0.008373 59.247)",
+              accent: "oklch(0.513905 0.11172 46.549)",
+              chrome: "oklch(0.965079 0.007389 80.721)",
+            },
+            dark: {
+              background: "oklch(0.192004 0.002566 67.673)",
+              foreground: "oklch(0.944295 0.006262 75.406)",
+              accent: "oklch(0.654956 0.116786 50.33)",
+              chrome: "oklch(0.192004 0.002566 67.673)",
+            },
+          },
+          "smoked-ash": {
+            light: {
+              background: "oklch(0.972045 0.005392 297.726)",
+              foreground: "oklch(0.238539 0.022901 292.211)",
+              accent: "oklch(0.46649 0.09176 296.407)",
+              chrome: "oklch(0.972045 0.005392 297.726)",
+            },
+            dark: {
+              background: "oklch(0.191763 0.016093 290.525)",
+              foreground: "oklch(0.946927 0.010864 297.621)",
+              accent: "oklch(0.694966 0.076766 297.602)",
+              chrome: "oklch(0.191763 0.016093 290.525)",
+            },
+          },
+          "midnight-gold": {
+            light: {
+              background: "oklch(0.972949 0.00287 264.542)",
+              foreground: "oklch(0.243635 0.022369 265.685)",
+              accent: "#795a29",
+              chrome: "oklch(0.972949 0.00287 264.542)",
+            },
+            dark: {
+              background: "#11141c",
+              foreground: "#bebdb7",
+              accent: "#eedbac",
+              chrome: "#11141c",
+            },
+          },
+          "graphite-gold": {
+            light: {
+              background: "#f7f6f3",
+              foreground: "#1c1c1c",
+              accent: "#8a6f28",
+              chrome: "#f7f6f3",
+            },
+            dark: {
+              background: "#101010",
+              foreground: "#cccccc",
+              accent: "#d1bc83",
+              chrome: "#101010",
+            },
+          },
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +208,11 @@
           "ocean",
           "ember",
           "iris",
+          "obsidian-slate",
+          "warm-charcoal",
+          "smoked-ash",
+          "midnight-gold",
+          "graphite-gold",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",

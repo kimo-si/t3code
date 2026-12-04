@@ -20,6 +20,7 @@ import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -337,6 +338,73 @@ export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
           extensions: PROJECT_FAVICON_EXTENSIONS.map((extension) => extension.slice(1)),
         },
       ],
+    });
+    return paths[0] ?? null;
+  }),
+});
+
+export const pickApplication = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PICK_APPLICATION_CHANNEL,
+  payload: Schema.UndefinedOr(Schema.String),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.pickApplication")(function* (initialPath) {
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    if (!(yield* appSettings.get).localEnvironmentEnabled) {
+      return null;
+    }
+
+    const platform = yield* HostProcess.Platform;
+    const env = yield* HostProcess.Environment;
+    const home = yield* HostProcess.HomeDirectory;
+    const path = yield* Path.Path.pipe(
+      Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
+    );
+
+    const trimmedInitialPath = initialPath?.trim();
+    let defaultPath: Option.Option<string>;
+    if (
+      trimmedInitialPath !== undefined &&
+      (trimmedInitialPath.includes("/") || trimmedInitialPath.includes("\\"))
+    ) {
+      const withoutTrailing = trimmedInitialPath.replace(/[\\/]+$/, "");
+      const normalized =
+        withoutTrailing.length > 0 && !/^[a-zA-Z]:$/.test(withoutTrailing)
+          ? withoutTrailing
+          : trimmedInitialPath;
+      const expanded =
+        normalized === "~"
+          ? home
+          : normalized.startsWith("~/") || normalized.startsWith("~\\")
+            ? path.join(home, normalized.slice(2))
+            : normalized;
+      // Open the parent folder so macOS NSOpenPanel shows the bundle instead of descending into it.
+      defaultPath = Option.some(path.dirname(expanded));
+    } else if (platform === "darwin") {
+      defaultPath = Option.some("/Applications");
+    } else if (platform === "win32") {
+      defaultPath = env.ProgramFiles
+        ? Option.some(env.ProgramFiles)
+        : env.LOCALAPPDATA
+          ? Option.some(path.join(env.LOCALAPPDATA, "Programs"))
+          : Option.none();
+    } else {
+      defaultPath = Option.some("/usr/bin");
+    }
+
+    const filters =
+      platform === "darwin"
+        ? [{ name: m(msg("Applications")), extensions: ["app"] }]
+        : platform === "win32"
+          ? [{ name: m(msg("Applications")), extensions: ["exe", "cmd", "bat"] }]
+          : [];
+
+    const paths = yield* dialog.pickFiles({
+      owner: yield* electronWindow.focusedMainOrFirst,
+      defaultPath,
+      multiple: false,
+      filters,
     });
     return paths[0] ?? null;
   }),

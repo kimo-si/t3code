@@ -65,6 +65,7 @@ import {
   ArrowLeftIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  CheckCheckIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -131,7 +132,10 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useOrchestrationCommand, threadTriagePermitted } from "../state/use-orchestration-command";
+import { useThreadActions } from "../hooks/useThreadActions";
+import { settleThreadsAndAdvance } from "../settleAndAdvance";
+import { resolveSettleableProjectGroupThreads } from "./Sidebar.logic";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
@@ -515,6 +519,7 @@ function OpenCommandPaletteDialog(props: {
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const { settleThread } = useThreadActions();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const referenceThreadRef =
@@ -527,7 +532,8 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
+  const serverConfigs = useServerConfigs();
+  const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
@@ -1865,6 +1871,60 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
+  const settleableProjectThreads = contextualProjectGroup
+    ? resolveSettleableProjectGroupThreads({
+        group: contextualProjectGroup,
+        threads,
+        serverConfigs,
+        now: new Date(searchNow).toISOString(),
+      })
+    : [];
+  if (
+    contextualProjectGroup &&
+    settleableProjectThreads.length > 0 &&
+    settleableProjectThreads.every((thread) => threadTriagePermitted(thread.environmentId))
+  ) {
+    const refs = settleableProjectThreads.map((thread) =>
+      scopeThreadRef(thread.environmentId, thread.id),
+    );
+    actionItems.push({
+      kind: "action",
+      value: "action:project-settle",
+      searchTerms: [
+        "settle",
+        "project",
+        "clear",
+        "done",
+        "threads",
+        "all",
+        contextualProjectGroup.displayName,
+      ],
+      title: gt("Settle all threads in {project}", { project: contextualProjectGroup.displayName }),
+      description: gt(
+        "{count, plural, one {{count} active thread} other {{count} active threads}}",
+        { count: refs.length },
+      ),
+      icon: <CheckCheckIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        if (settleThreadsAndAdvance(refs)) return;
+        const results = await Promise.all(refs.map((ref) => settleThread(ref)));
+        const firstFailure = results.find(
+          (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
+        );
+        if (firstFailure && firstFailure._tag === "Failure") {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Failed to settle thread"),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(firstFailure), m) ??
+                gt("An error occurred."),
+            }),
+          );
+        }
+      },
+    });
+  }
   if (contextualProjectGroup) {
     actionItems.push({
       kind: "action",

@@ -51,10 +51,8 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type { ServerProvider } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   makeProviderEventRoutingState,
@@ -235,7 +233,7 @@ function threadCreatedEvent(
 
 const layer = it.layer(layerTest);
 
-it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the snapshot", () =>
+it.effect("preserves the provider reset time and refreshes its usage snapshot", () =>
   Effect.gen(function* () {
     const refreshed = yield* Deferred.make<void>();
     const adapter = yield* ProviderAdapter.ProviderAdapterV2.pipe(
@@ -266,9 +264,7 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       },
       snapshot: {
         refreshUsage: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
-        getSnapshot: Effect.succeed({
-          auth: { status: "authenticated", endpoint: "http://hub.test:8317" },
-        } as ServerProvider),
+        getSnapshot: Effect.die("unused"),
         refresh: Effect.die("unused"),
         resolveMaintenance: () => Effect.die("unused"),
         applyUsageLimits: () => Effect.die("unused"),
@@ -276,7 +272,6 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       },
     };
     const lookups: ProviderInstanceId[] = [];
-    const hubLookups: Array<[string, string, string | null]> = [];
     const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       getInstance: (id) =>
         Effect.sync(() => {
@@ -285,6 +280,7 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
         }),
     });
     yield* Effect.gen(function* () {
+      const resetAt = "2026-11-13T18:00:00.000Z";
       const now = yield* DateTime.now;
       const eventSink = yield* EventSink.EventSinkV2;
       const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
@@ -319,6 +315,7 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
             failure: makeProviderFailure({
               class: failureClass,
               message: "Provider rejected turn.",
+              ...(failureClass === "usage_limit" ? { resetAt } : {}),
             }),
             threadDisposition: "reusable",
           },
@@ -331,23 +328,13 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
             event?.type === "turn-item.updated" && event.payload.type === "error"
               ? event.payload.failure.resetAt
               : undefined,
-            "2026-11-13T18:00:00.000Z",
+            resetAt,
           );
         }
       }
-      assert.deepEqual(lookups, [instance.instanceId, instance.instanceId]);
-      assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "gpt-5.4"]]);
       yield* Deferred.await(refreshed);
-    }).pipe(
-      Effect.provide(makeLayerTest(layerTestEventSink, instances)),
-      Effect.provideService(UsageLimitResetFallback, {
-        resetAt: (driver, endpoint, model) =>
-          Effect.sync(() => {
-            hubLookups.push([driver, endpoint, model]);
-            return "2026-11-13T18:00:00.000Z";
-          }),
-      }),
-    );
+      assert.deepEqual(lookups, [instance.instanceId]);
+    }).pipe(Effect.provide(makeLayerTest(layerTestEventSink, instances)));
   }),
 );
 

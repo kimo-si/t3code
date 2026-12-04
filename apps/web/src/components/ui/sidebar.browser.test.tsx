@@ -1,8 +1,13 @@
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "~/hooks/useSettings";
 import { render } from "../../../test/render";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
 
@@ -305,6 +310,8 @@ it("keeps closed mobile sheet contents mounted and reports the sheet only while 
 
 it("opens the mobile sheet without a transition while panel animations are off", async () => {
   await page.viewport(390, 844);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, panelAnimationDurationMs: 0 });
+  using _resetSettings = { [Symbol.dispose]: () => __resetClientSettingsPersistenceForTests() };
   await using screen = await render(
     <div data-panel-animations="false">
       <SidebarProvider>
@@ -320,4 +327,50 @@ it("opens the mobile sheet without a transition while panel animations are off",
   const popup = document.querySelector<HTMLElement>('[data-mobile="true"][data-sidebar="sidebar"]');
   expect(popup).not.toBeNull();
   expect(getComputedStyle(popup!).transitionDuration).toBe("0s");
+});
+
+it("animates the desktop sidebar container with GPU translate and drawer easing", async () => {
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <div data-panel-animations="true" style={{ "--panel-animation-duration": "250ms" } as never}>
+      <Harness />
+    </div>,
+    { router: false /* no routes involved */ },
+  );
+  const sidebar = screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
+  const container = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+  const inner = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-inner"]')!;
+  const styles = getComputedStyle(container);
+  expect(styles.transitionProperty).toContain("translate");
+  expect(styles.transitionDuration).toBe("0.25s");
+  expect(styles.transitionTimingFunction).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
+  expect(getComputedStyle(inner).transitionTimingFunction).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
+
+  await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+  await vi.waitFor(() => expect(sidebar.dataset.state).toBe("collapsed"));
+  await vi.waitFor(() => expect(container.getBoundingClientRect().right).toBe(0));
+  expect(getComputedStyle(inner).opacity).toBe("0");
+});
+
+it("applies configured panelAnimationDurationMs and drawer easing to the mobile sheet", async () => {
+  await page.viewport(390, 844);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, panelAnimationDurationMs: 275 });
+  using _resetSettings = { [Symbol.dispose]: () => __resetClientSettingsPersistenceForTests() };
+  await using screen = await render(
+    <div data-panel-animations="true">
+      <SidebarProvider>
+        <Sidebar>
+          <span>Sheet contents</span>
+        </Sidebar>
+        <SidebarTrigger />
+      </SidebarProvider>
+    </div>,
+    { router: false /* no routes involved */ },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+  const popup = document.querySelector<HTMLElement>('[data-mobile="true"][data-sidebar="sidebar"]');
+  expect(popup).not.toBeNull();
+  const styles = getComputedStyle(popup!);
+  expect(styles.transitionDuration).toBe("0.275s");
+  expect(styles.transitionTimingFunction).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
 });

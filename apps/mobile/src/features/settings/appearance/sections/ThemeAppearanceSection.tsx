@@ -26,6 +26,9 @@ const THEME_NAMES: Readonly<Record<string, string>> = {
   ocean: msg("Ocean", { $context: "color theme name" }),
   ember: msg("Ember", { $context: "color theme name" }),
   iris: msg("Iris", { $context: "color theme name" }),
+  "obsidian-slate": msg("Obsidian Slate", { $context: "color theme name" }),
+  "warm-charcoal": msg("Warm Charcoal", { $context: "color theme name" }),
+  "smoked-ash": msg("Smoked Ash", { $context: "color theme name" }),
 };
 
 function themeName(

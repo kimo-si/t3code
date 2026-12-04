@@ -1,8 +1,11 @@
-import type { ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
+import { usePreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import { act, render, type Screen } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
 
@@ -12,7 +15,9 @@ function Workspace(props: { open: boolean; present?: boolean; children?: ReactNo
       <div data-workspace-area="composer">
         <input aria-label="Message New thread" />
       </div>
-      <button type="button" aria-label="Toggle right panel" data-right-panel-toggle />
+      <button type="button" aria-label="Toggle right panel" data-right-panel-toggle>
+        Toggle
+      </button>
       {(props.present ?? true) ? (
         <PreviewPanelShell mode="inline" open={props.open}>
           {props.children ?? <div role="region" aria-label="Open a surface" tabIndex={-1} />}
@@ -96,7 +101,9 @@ describe("PreviewPanelShell focus", () => {
           <button type="button">Copy message</button>
           <div style={{ height: 2000 }} />
         </div>
-        <button type="button" aria-label="Toggle right panel" data-right-panel-toggle />
+        <button type="button" aria-label="Toggle right panel" data-right-panel-toggle>
+          Toggle
+        </button>
         <PreviewPanelShell mode="inline" open={open}>
           <div role="region" aria-label="Open a surface" tabIndex={-1} />
         </PreviewPanelShell>
@@ -122,7 +129,9 @@ describe("PreviewPanelShell focus", () => {
         <div data-workspace-area={drawerOpen ? "terminal" : undefined}>
           <input aria-label="Terminal input" />
         </div>
-        <button type="button" aria-label="Toggle right panel" data-right-panel-toggle />
+        <button type="button" aria-label="Toggle right panel" data-right-panel-toggle>
+          Toggle
+        </button>
         <PreviewPanelShell mode="inline" open={open}>
           <div role="region" aria-label="Open a surface" tabIndex={-1} />
         </PreviewPanelShell>
@@ -164,5 +173,66 @@ describe("PreviewPanelShell focus", () => {
     await screen.rerender(<Workspace open={false} />);
 
     await expect.element(screen.getByRole("button", { name: "Toggle right panel" })).toHaveFocus();
+  });
+});
+
+function ConstrainedInlinePanel(props: {
+  readonly container: HTMLElement;
+  readonly storageKey: string;
+}) {
+  const inlineSize = usePreviewPanelInlineSize({
+    container: props.container,
+    widthStorageKey: props.storageKey,
+    defaultWidth: 620,
+  });
+  return (
+    <PreviewPanelShell mode="inline" open inlineSize={inlineSize}>
+      <div role="region" aria-label="Open a surface" tabIndex={-1} />
+    </PreviewPanelShell>
+  );
+}
+
+function ConstrainedRow(props: { readonly storageKey: string }) {
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  return (
+    <div
+      ref={setRow}
+      data-panel-animations="true"
+      style={
+        {
+          width: 900,
+          height: 400,
+          display: "flex",
+          "--panel-animation-duration": "250ms",
+        } as CSSProperties
+      }
+    >
+      {row ? <ConstrainedInlinePanel container={row} storageKey={props.storageKey} /> : null}
+    </div>
+  );
+}
+
+describe("PreviewPanelShell animations", () => {
+  it("keeps the width transition enabled on mount inside a constrained container", async () => {
+    await page.viewport(1280, 800);
+    const storageKey = "test:preview-panel-clamp-transition";
+    localStorage.removeItem(storageKey);
+    using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+
+    await using screen = await render(<ConstrainedRow storageKey={storageKey} />, {
+      // Standalone layout probe without routes.
+      router: false,
+    });
+
+    const panel = screen.container.querySelector<HTMLElement>(
+      '[data-preview-panel-mode="inline"]',
+    )!;
+    expect(panel).not.toBeNull();
+    expect(panel.style.transitionDuration).toBe("");
+    const styles = getComputedStyle(panel);
+    expect(styles.transitionProperty).toBe("width");
+    expect(styles.transitionDuration).toBe("0.25s");
+    expect(styles.transitionTimingFunction).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
+    await vi.waitFor(() => expect(getComputedStyle(panel).width).toBe("540px"));
   });
 });

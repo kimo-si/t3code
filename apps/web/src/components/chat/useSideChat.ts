@@ -1,7 +1,12 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import type { ModelSelection, RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  AssistantCitation,
+  ModelSelection,
+  RuntimeMode,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -11,10 +16,13 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef } from "react";
 
+import { formatAssistantCitationForComposer } from "~/composer-logic";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { findOpenSideChatThreadId, sideChatComposerFocusTarget } from "../../lib/sideChatPane";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -56,7 +64,11 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
+  const start = async (
+    threadRef: ScopedThreadRef,
+    message: SideChatMessage | undefined,
+    options?: { readonly initialPrompt?: string },
+  ) => {
     const { runtimeMode, modelSelection } = input.readSettings();
     const targetThreadId = newThreadId();
     const fork = await forkSideChat({
@@ -117,10 +129,21 @@ export function useSideChat(input: {
         discard();
         return false;
       }
-    } else if (modelSelection !== undefined) {
-      useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
+    } else {
+      const draftStore = useComposerDraftStore.getState();
+      if (modelSelection !== undefined) {
+        draftStore.setModelSelection(targetRef, modelSelection);
+      }
+      if (options?.initialPrompt) {
+        draftStore.appendPromptText(targetRef, options.initialPrompt, {
+          ensureLeadingBoundary: true,
+        });
+      }
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    if (!message) {
+      requestWorkspaceFocus(sideChatComposerFocusTarget(targetThreadId));
+    }
     return true;
   };
   const open = async (message?: SideChatMessage) => {
@@ -131,5 +154,34 @@ export function useSideChat(input: {
       pendingRef.current = false;
     });
   };
-  return { available: input.threadRef !== null, open: useStableCallback(open) };
+  const cite = (citation: AssistantCitation): boolean => {
+    const { threadRef } = input;
+    if (!threadRef) return false;
+    const citationText = formatAssistantCitationForComposer(citation);
+    const existingThreadId = findOpenSideChatThreadId({
+      parentRef: threadRef,
+      panelState: selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+      readThread: readThreadShell,
+    });
+    if (existingThreadId !== null) {
+      const existingRef = scopeThreadRef(threadRef.environmentId, existingThreadId);
+      useComposerDraftStore
+        .getState()
+        .appendPromptText(existingRef, citationText, { ensureLeadingBoundary: true });
+      useRightPanelStore.getState().openThread(threadRef, existingThreadId);
+      requestWorkspaceFocus(sideChatComposerFocusTarget(existingThreadId));
+      return true;
+    }
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
+    void start(threadRef, undefined, { initialPrompt: citationText }).finally(() => {
+      pendingRef.current = false;
+    });
+    return true;
+  };
+  return {
+    available: input.threadRef !== null,
+    open: useStableCallback(open),
+    cite: useStableCallback(cite),
+  };
 }

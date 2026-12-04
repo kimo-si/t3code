@@ -98,6 +98,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopAppIdentity.DesktopAppIdentity, {
           resolveUserDataPath: Effect.succeed("/isolated/userdata"),
           configure: stub.record("identity"),
+          syncDockIcon: Effect.void,
+          configureDockIcon: () => Effect.void,
         } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,

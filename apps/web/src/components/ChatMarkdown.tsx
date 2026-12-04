@@ -121,6 +121,9 @@ import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import {
   PreferredEditorEnvironmentRequiredError,
+  resolveFormatEditorForPath,
+  useCustomEditorPath,
+  useFileFormatEditorRules,
   useOpenInPreferredEditor,
   usePreferredEditor,
 } from "../editorPreferences";
@@ -743,12 +746,40 @@ function useChatMarkdownState(
         ? issueTrackerEnvironment.connections({ environmentId, input: {} })
         : null,
     ).data ?? undefined;
+  const [customEditorPath] = useCustomEditorPath();
+  const [formatEditorRules] = useFileFormatEditorRules();
   const [preferredEditor] = usePreferredEditor(availableEditors);
-  const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
+  const preferredEditorMenuLabel = openInEditorMenuLabel(
+    preferredEditor,
+    messages,
+    customEditorPath,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
+  const openFileInChrome = (filePath: string) => {
+    if (environmentId === null) {
+      return Promise.resolve(
+        AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
+          Cause.fail(new PreferredEditorEnvironmentRequiredError({ targetPath: filePath })),
+        ),
+      );
+    }
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      return Promise.resolve(
+        AsyncResult.failure<void, Error>(
+          Cause.fail(
+            new Error(m(msg("This connection cannot open an editor on this environment."))),
+          ),
+        ),
+      );
+    }
+    return openInEditor({
+      environmentId,
+      input: { cwd: filePath, editor: "file-manager", browser: "chrome" },
+    });
+  };
   const revealFileInFileManager = (filePath: string) => {
     if (environmentId === null) {
       return Promise.resolve(
@@ -997,12 +1028,19 @@ function useChatMarkdownState(
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    const isHtmlFile = /\.html?$/i.test(fileLinkMeta.basename);
+    const matchedFormatEditor = resolveFormatEditorForPath(
+      fileLinkMeta.filePath,
+      availableEditors,
+      formatEditorRules,
+      { allowCustom: canUseShellActions },
+    );
+    const canOpenWithFileManager =
+      environmentId !== null && availableEditors.includes("file-manager");
     const canOpenApp =
-      environmentId !== null &&
-      isAppBundle &&
-      isClientHost &&
-      canOperateHost &&
-      availableEditors.includes("file-manager");
+      isAppBundle && isClientHost && canOperateHost && isMacOS && canOpenWithFileManager;
+    const canOpenHtmlInChrome =
+      isHtmlFile && matchedFormatEditor === null && canUseShellActions && canOpenWithFileManager;
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
     const canPreviewMedia =
       mediaMimeTypeFromExtension(
@@ -1039,18 +1077,20 @@ function useChatMarkdownState(
         theme={resolvedTheme}
         threadRef={threadRef}
         onOpen={
-          canOpenApp
+          environmentId !== null && canOpenApp
             ? async () =>
                 openInEditor({
                   environmentId,
                   input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
                 })
-            : canUseShellActions
-              ? async () =>
-                  openInPreferredEditor(
-                    markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
-                  )
-              : undefined
+            : environmentId !== null && canOpenHtmlInChrome
+              ? async () => openFileInChrome((await resolveHostPath()).absolutePath)
+              : (!isHtmlFile || matchedFormatEditor !== null) && canUseShellActions
+                ? async () =>
+                    openInPreferredEditor(
+                      markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
+                    )
+                : undefined
         }
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
@@ -1064,7 +1104,20 @@ function useChatMarkdownState(
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
             : undefined
         }
-        openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
+        openInEditorMenuLabel={
+          canOpenApp
+            ? gt("Open app")
+            : matchedFormatEditor !== null
+              ? openInEditorMenuLabel(
+                  matchedFormatEditor.editor,
+                  messages,
+                  matchedFormatEditor.customAppPath,
+                  { isFileFormatRule: true },
+                )
+              : isHtmlFile
+                ? undefined
+                : preferredEditorMenuLabel
+        }
         onReveal={
           canUseShellActions && revealInFileManagerLabel !== undefined
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)

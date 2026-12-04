@@ -1759,7 +1759,7 @@ export function PullRequestDetailPanel({
             "col-span-2 grid",
             condensed
               ? "grid-rows-[1fr]"
-              : "grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+              : "grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-drawer motion-reduce:transition-none",
           )}
         >
           <div

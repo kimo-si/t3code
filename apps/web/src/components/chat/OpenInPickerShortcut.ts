@@ -1,5 +1,6 @@
 import {
   buildRemoteOpenUrl,
+  CUSTOM_EDITOR_ID,
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -7,7 +8,11 @@ import {
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
-import { usePreferredEditor } from "../../editorPreferences";
+import {
+  includeCustomEditor,
+  useCustomEditorPath,
+  usePreferredEditor,
+} from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
@@ -58,9 +63,12 @@ export function useOpenFavoriteEditorShortcut({
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
+  const [customEditorPath] = useCustomEditorPath();
+  const isLocalExec = remote.mode === "local-exec";
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
-    remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
+    isLocalExec ? includeCustomEditor(availableEditors, customEditorPath) : remoteCapableEditors,
+    { allowCustom: isLocalExec },
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
@@ -74,9 +82,15 @@ export function useOpenFavoriteEditorShortcut({
       )
         return;
       if (!openInCwd || !preferredEditor) return;
+      if (preferredEditor === CUSTOM_EDITOR_ID && customEditorPath === null) return;
 
       event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+      const label = editorLabelForPlatform(
+        preferredEditor,
+        navigator.platform,
+        m,
+        customEditorPath,
+      );
       if (remote.mode === "remote-links") {
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
@@ -94,6 +108,9 @@ export function useOpenFavoriteEditorShortcut({
         input: {
           cwd: openInCwd,
           editor: preferredEditor,
+          ...(preferredEditor === CUSTOM_EDITOR_ID && customEditorPath !== null
+            ? { customAppPath: customEditorPath }
+            : {}),
         },
       }).then((result) => {
         if (result._tag === "Success") announce(m(msg("Opened in {editor}", { editor: label })));
@@ -102,6 +119,7 @@ export function useOpenFavoriteEditorShortcut({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [
+    customEditorPath,
     enabled,
     environmentId,
     keybindings,

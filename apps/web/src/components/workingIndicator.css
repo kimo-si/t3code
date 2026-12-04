@@ -1,0 +1,634 @@
+/*
+ * CSS shapes share a 96px coordinate space. Whole SVG glyphs fit their
+ * display-sized HTML canvas so rotation can reuse the composited layer.
+ */
+
+[data-working-indicator] {
+  --wi-canvas: 96px;
+  --wi-ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: calc(var(--wi-canvas) * var(--wi-scale));
+  height: calc(var(--wi-canvas) * var(--wi-scale));
+  color: color-mix(in oklab, var(--wi-color) 62%, black);
+  pointer-events: none;
+}
+
+.dark [data-working-indicator] {
+  color: var(--wi-color);
+}
+
+[data-wi-canvas] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: var(--wi-canvas);
+  height: var(--wi-canvas);
+  transform: scale(var(--wi-scale));
+  transform-origin: 0 0;
+}
+
+/* Unlayered, so it beats parents that size or tint every child svg (menu items, buttons). */
+[data-wi-canvas] :where(svg) {
+  display: block;
+  color: inherit;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Loader roots are spans so the indicator stays valid inside buttons and inline text. */
+[data-wi-canvas] > :where(span) {
+  display: block;
+}
+
+@keyframes wi-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Ring layout: children sit at --a around the centre, --r from it. */
+[data-wi~="radial"] {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+
+[data-wi~="radial"] > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--dot, 12px);
+  height: var(--dot, 12px);
+  margin: calc(var(--dot, 12px) / -2);
+  border-radius: 50%;
+  background: currentColor;
+  --a: calc(var(--i) * var(--step-angle));
+  transform: rotate(var(--a)) translateY(calc(var(--r) * -1));
+}
+
+[data-wi~="svg-pivot"] {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+}
+
+:is(
+    [data-working-indicator="ring-with-bg"],
+    [data-working-indicator="ring-resize"],
+    [data-working-indicator="wind-toy"],
+    [data-working-indicator="tadpole"]
+  )
+  > [data-wi-canvas] {
+  inset: 0;
+  width: auto;
+  height: auto;
+  transform: none;
+  transform-origin: center;
+  animation: wi-spin var(--wi-spin-duration) var(--wi-spin-easing, linear) infinite;
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+/* ring-with-bg */
+[data-working-indicator="ring-with-bg"] {
+  --wi-spin-duration: 0.9s;
+}
+
+[data-wi~="ring-bg"] circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 12;
+}
+
+[data-wi~="ring-bg__track"] {
+  opacity: 0.26;
+}
+
+[data-wi~="ring-bg__arc"] {
+  stroke-dasharray: 75 100;
+  stroke-linecap: round;
+}
+
+/* eclipse-half: an offset shadow gives the arc tapered ends */
+[data-wi~="eclipse"] {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  box-shadow: 0 3px 0 0 currentColor;
+  animation: wi-spin 1s linear infinite;
+}
+
+/* ring-resize */
+[data-working-indicator="ring-resize"] {
+  --wi-spin-duration: 2s;
+}
+
+[data-wi~="ring-resize"] circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 11;
+  stroke-linecap: round;
+  stroke-dasharray: 70 150;
+}
+
+[data-working-motion="preview"] [data-wi~="ring-resize"] circle {
+  animation: wi-ring-resize-dash 1.5s ease-in-out infinite;
+}
+
+@keyframes wi-ring-resize-dash {
+  0% {
+    stroke-dasharray: 1 150;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 70 150;
+    stroke-dashoffset: -28;
+  }
+  100% {
+    stroke-dasharray: 70 150;
+    stroke-dashoffset: -99;
+  }
+}
+
+/* pulse-rings */
+[data-wi~="pulse-rings"] {
+  position: relative;
+  width: 82px;
+  height: 82px;
+}
+
+[data-wi~="pulse-rings"] span {
+  position: absolute;
+  inset: 0;
+  border: 3px solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  animation: wi-pulse-ring 2.4s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+  animation-delay: calc(var(--i) * -0.8s);
+}
+
+@keyframes wi-pulse-ring {
+  0% {
+    transform: scale(0.05);
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+/* bars-fade */
+[data-wi~="bars-fade"] {
+  display: flex;
+  gap: 6px;
+}
+
+[data-wi~="bars-fade"] span {
+  width: 22px;
+  height: 54px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: wi-bars-fade 1.2s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 0.2s - 1.2s);
+}
+
+@keyframes wi-bars-fade {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+/* bars-rotate-fade: gauge ticks light up in turn */
+[data-wi~="gauge"] {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+
+[data-wi~="gauge"] span {
+  position: absolute;
+  top: 66%;
+  left: 50%;
+  width: 5px;
+  height: 14px;
+  margin: -7px 0 0 -2.5px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(calc(var(--i) * 22.5deg - 90deg)) translateY(-28px);
+  animation: wi-gauge-fade 1.08s linear infinite;
+  animation-delay: calc((var(--i) - 9) * 0.12s);
+}
+
+@keyframes wi-gauge-fade {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.12;
+  }
+}
+
+/* wifi-fade */
+[data-wi~="wifi"] path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.12;
+  animation: wi-wifi-fade 1.6s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 0.2s - 1.6s);
+}
+
+[data-wi~="wifi"] [data-wi~="wifi__core"] {
+  fill: currentColor;
+  stroke-width: 4;
+}
+
+@keyframes wi-wifi-fade {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  22%,
+  60% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 0.12;
+  }
+}
+
+/* wind-toy */
+[data-working-indicator="wind-toy"] {
+  --wi-spin-duration: 1.4s;
+}
+
+[data-wi~="wind-toy"] path {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+/* clock */
+[data-wi~="clock"] circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 7;
+}
+
+[data-wi~="clock"] line {
+  stroke: currentColor;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+[data-wi~="clock__minute"] {
+  animation: wi-spin 1.2s linear infinite;
+}
+
+[data-wi~="clock__hour"] {
+  animation: wi-spin 14.4s linear infinite;
+}
+
+/* tadpole */
+[data-working-indicator="tadpole"] {
+  --wi-spin-duration: 1.15s;
+  --wi-spin-easing: cubic-bezier(0.55, 0.2, 0.45, 0.8);
+}
+
+[data-wi~="tadpole"] path {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+/* dot-revolve */
+[data-wi~="dot-revolve__track"] {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 10;
+  opacity: 0.32;
+}
+
+[data-wi~="dot-revolve__dot"] {
+  fill: currentColor;
+}
+
+[data-wi~="dot-revolve__orbit"] {
+  animation: wi-spin 0.9s linear infinite;
+}
+
+/* dots-scale-rotate */
+[data-wi~="dots-ring"] {
+  --step-angle: 30deg;
+  --r: 34px;
+  --dot: 12px;
+}
+
+[data-wi~="dots-ring"] > span {
+  animation: wi-dots-ring-scale 1.2s linear infinite;
+  animation-delay: calc((var(--i) - 12) * 0.1s);
+}
+
+@keyframes wi-dots-ring-scale {
+  0% {
+    transform: rotate(var(--a)) translateY(calc(var(--r) * -1)) scale(1);
+  }
+  100% {
+    transform: rotate(var(--a)) translateY(calc(var(--r) * -1)) scale(0.3);
+  }
+}
+
+/* dots-scale-middle: about six dots show at once, the middle one largest */
+[data-wi~="dots-wave"] {
+  --step-angle: 30deg;
+  --r: 32px;
+  --dot: 14px;
+}
+
+[data-wi~="dots-wave"] > span {
+  animation: wi-dots-wave 1.2s ease-in-out infinite;
+  animation-delay: calc((var(--i) - 12) * 0.1s);
+}
+
+@keyframes wi-dots-wave {
+  0%,
+  50%,
+  100% {
+    transform: rotate(var(--a)) translateY(calc(var(--r) * -1)) scale(0);
+  }
+  25% {
+    transform: rotate(var(--a)) translateY(calc(var(--r) * -1)) scale(1);
+  }
+}
+
+/* dots-move: born on the left, travel right, vanish */
+[data-wi~="dots-move"] {
+  position: relative;
+  width: 84px;
+  height: 28px;
+}
+
+[data-wi~="dots-move"] span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wi-dots-move 2s cubic-bezier(0.36, 0.6, 0.31, 1) infinite;
+  animation-delay: calc(var(--i) * -0.5s);
+}
+
+@keyframes wi-dots-move {
+  0% {
+    transform: translateX(-28px) scale(0);
+  }
+  25% {
+    transform: translateX(-28px) scale(1);
+  }
+  50% {
+    transform: translateX(0) scale(1);
+  }
+  75% {
+    transform: translateX(28px) scale(1);
+  }
+  100% {
+    transform: translateX(28px) scale(0);
+  }
+}
+
+/* bouncing-ball */
+[data-wi~="bouncing-ball"] {
+  position: relative;
+  width: 60px;
+  height: 88px;
+}
+
+[data-wi~="bouncing-ball"] span {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  border-radius: 50%;
+  background: currentColor;
+  transform-origin: 50% 100%;
+  animation: wi-ball-bounce 0.95s infinite;
+}
+
+@keyframes wi-ball-bounce {
+  0%,
+  100% {
+    transform: translateY(-54px) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0);
+  }
+  44% {
+    transform: translateY(0) scale(0.9, 1.1);
+    animation-timing-function: linear;
+  }
+  52% {
+    transform: translateY(0) scale(1.3, 0.7);
+    animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+  }
+}
+
+/* gooey-*: blur plus alpha threshold (the filter lives beside the element) */
+[data-wi~="gooey-defs"] {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+[data-wi~="gooey"] {
+  position: relative;
+  width: var(--wi-canvas);
+  height: var(--wi-canvas);
+}
+
+[data-wi~="gooey"] span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--ball);
+  height: var(--ball);
+  margin: calc(var(--ball) / -2);
+  border-radius: 50%;
+  background: currentColor;
+}
+
+[data-wi~="gooey--horizontal"] [data-wi~="gooey__major"] {
+  --ball: 40px;
+  animation: wi-goo-major 1.5s var(--wi-ease-io) infinite alternate;
+}
+
+[data-wi~="gooey--horizontal"] [data-wi~="gooey__minor"] {
+  --ball: 22px;
+  animation: wi-goo-minor 1.5s var(--wi-ease-io) infinite alternate;
+}
+
+@keyframes wi-goo-major {
+  from {
+    transform: translateX(10px);
+  }
+  to {
+    transform: translateX(-10px);
+  }
+}
+
+@keyframes wi-goo-minor {
+  from {
+    transform: translateX(-24px);
+  }
+  to {
+    transform: translateX(24px);
+  }
+}
+
+[data-wi~="gooey--orbit"] {
+  animation: wi-spin 2.4s linear infinite;
+}
+
+[data-wi~="gooey--orbit"] span {
+  --ball: 27px;
+  animation: wi-goo-split 1.2s var(--wi-ease-io) infinite alternate;
+}
+
+[data-wi~="gooey--orbit"] span:nth-child(2) {
+  --dir: -1;
+}
+
+@keyframes wi-goo-split {
+  from {
+    transform: translateY(calc(var(--dir, 1) * -16px));
+  }
+  to {
+    transform: translateY(calc(var(--dir, 1) * -3px)) scale(0.9);
+  }
+}
+
+/* blocks-scale */
+[data-wi~="blocks-scale"] {
+  display: grid;
+  grid-template-columns: repeat(2, 34px);
+  gap: 6px;
+}
+
+[data-wi~="blocks-scale"] span {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: currentColor;
+  animation: wi-block-scale 1.2s var(--wi-ease-io) infinite;
+  animation-delay: calc(var(--step) * 0.15s - 1.2s);
+}
+
+@keyframes wi-block-scale {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(0.55);
+    opacity: 0.6;
+  }
+}
+
+/* blocks-shuffle-*: blocks trade places around a 2x2 grid */
+[data-wi~="blocks-shuffle"] {
+  --block: 34px;
+  --cell: 40px;
+
+  position: relative;
+  width: 74px;
+  height: 74px;
+}
+
+[data-wi~="blocks-shuffle"] span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--block);
+  height: var(--block);
+  border-radius: 4px;
+  background: currentColor;
+}
+
+[data-wi~="blocks-shuffle--two"] span {
+  animation: wi-shuffle-two 2.4s var(--wi-ease-io) infinite;
+  animation-delay: calc(var(--i) * -1.2s);
+}
+
+@keyframes wi-shuffle-two {
+  0%,
+  15% {
+    transform: translate(0, 0);
+  }
+  25%,
+  40% {
+    transform: translate(var(--cell), 0);
+  }
+  50%,
+  65% {
+    transform: translate(var(--cell), var(--cell));
+  }
+  75%,
+  90% {
+    transform: translate(0, var(--cell));
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* Three blocks and one gap: each beat, only the block behind the gap moves up. */
+[data-wi~="blocks-shuffle--three"] span {
+  animation: wi-shuffle-three 3s var(--wi-ease-io) infinite;
+  animation-delay: calc(var(--i) * -1s);
+}
+
+@keyframes wi-shuffle-three {
+  0%,
+  16.667% {
+    transform: translate(0, 0);
+  }
+  25%,
+  41.667% {
+    transform: translate(var(--cell), 0);
+  }
+  50%,
+  66.667% {
+    transform: translate(var(--cell), var(--cell));
+  }
+  75%,
+  91.667% {
+    transform: translate(0, var(--cell));
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+[data-working-indicator] [data-wi-canvas],
+[data-working-indicator] [data-wi-canvas] * {
+  animation-play-state: var(--visible-animation-state, paused);
+}

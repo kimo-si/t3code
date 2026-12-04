@@ -245,9 +245,28 @@ describe("searchSettings", () => {
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
+      ["Default editor", "default-editor"],
+      ["cmd click file", "default-editor"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
+  });
+
+  it("marks Dock logo as desktop and macOS only", () => {
+    const dockIconItem = SETTINGS_SEARCH_ITEMS.find((item) => item.id === "mac-dock-icon");
+    expect(dockIconItem).toMatchObject({
+      desktopOnly: true,
+      macOnly: true,
+      to: "/settings/appearance",
+      targetId: "appearance-interface",
+    });
+    expect(searchSettings("Dock logo")).toEqual([]);
+    expect(
+      searchSettings(
+        "Dock logo",
+        dockIconItem ? [{ ...dockIconItem, desktopOnly: false, macOnly: false }] : [],
+      )[0]?.id,
+    ).toBe("mac-dock-icon");
   });
 
   it("keeps catalog result ids unique", () => {

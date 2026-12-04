@@ -1502,6 +1502,32 @@ describe("MessagesTimeline citations", () => {
     await expect
       .element(page.getByRole("button", { name: "Cite selection in composer" }))
       .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Ask about selection in side chat" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("offers Ask in side chat when onAskAssistantTextInSideChat is provided", async () => {
+    const text = "Side chat selection target";
+    const onAskAssistantTextInSideChat = vi.fn(() => true);
+    await using screen = await renderTimeline(
+      [message(text, { role: "assistant" }, "assistant-side")],
+      { onCiteAssistantText: () => true, onAskAssistantTextInSideChat },
+    );
+    await userEvent.tripleClick(screen.getByText(text));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+    const askButton = page.getByRole("button", { name: "Ask about selection in side chat" });
+    await expect.element(askButton).toBeVisible();
+    await askButton.click();
+    expect(onAskAssistantTextInSideChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: "assistant-side",
+        text,
+      }),
+    );
+    await expect.element(askButton).not.toBeInTheDocument();
   });
 
   it("lands a citation present at mount under StrictMode", async () => {

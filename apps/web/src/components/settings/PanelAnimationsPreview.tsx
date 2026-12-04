@@ -7,7 +7,7 @@ export function PanelAnimationsPreview({ durationMs }: { durationMs: number }) {
   const gt = useGT();
   const [panelsOpen, setPanelsOpen] = useState(true);
   const transitionClass =
-    "transition-[width,height,border-width] duration-(--preview-duration) ease-out motion-reduce:transition-none";
+    "transition-[width,height,border-width] duration-(--preview-duration) ease-drawer motion-reduce:transition-none";
 
   return (
     <button
